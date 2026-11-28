@@ -127,7 +127,7 @@ mailboxes. The display name is optional: left empty, the account is listed by it
 
 ### What a downloaded copy can connect today
 
-The app on the Releases page (through v0.1.6) **ships no Google sign-in client and no Microsoft app ID**, so the
+The app on the Releases page (through v0.1.7) **ships no Google sign-in client and no Microsoft app ID**, so the
 **Google / Gmail** and **Microsoft / Outlook** buttons are not usable for most people yet. App passwords work now:
 
 | Mailbox | Works in the downloaded app? | How |
