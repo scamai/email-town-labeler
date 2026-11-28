@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_shortcuts_ui import FixtureReader
 
 from email_town_labeler.config import Paths
+from email_town_labeler.desktop import setup
 from email_town_labeler.desktop.manager import Workbench
 from email_town_labeler.desktop.server import LocalServer
 from email_town_labeler.desktop.state import BUNDLEABLE
@@ -36,7 +37,25 @@ def flat_inbox(manager):
         manager.set_bundled(category, False)
 
 
+def google_timeout(manager):
+    def account_error(route):
+        with manager.lock:
+            manager.jobs = {
+                "fixture": {
+                    "id": "fixture",
+                    "status": "error",
+                    "message": "Google sign-in timed out",
+                    "retry_google": True,
+                }
+            }
+            manager._touch()
+        route.fulfill(json={"ok": True})
+
+    return account_error
+
+
 def main() -> int:
+    setup.GOOGLE_CLIENT = {}  # This fixture starts with neither a bundled nor a user-supplied client.
     out = Path(tempfile.mkdtemp(prefix="email-town-first-run-ui-"))
     with sync_playwright() as playwright:
         for engine in ("webkit", "chromium"):
@@ -89,6 +108,19 @@ def main() -> int:
                 page.locator("#imapEmail").fill("")
                 page.screenshot(path=str(out / f"{engine}-add-account.png"))
                 page.keyboard.press("Escape")
+
+                # ─── A failed Google sign-in can be retried from its status ───
+                account_error = google_timeout(manager)
+                page.route("**/api/account", account_error)
+                add.click()
+                page.locator("#providerSelect").select_option("gmail")
+                page.locator("#submitAccountButton").click()
+                expect(page.locator("#jobStatus")).to_contain_text("Google sign-in timed out")
+                page.get_by_role("button", name="Retry Google sign-in").click()
+                expect(dialog).to_be_visible()
+                expect(page.locator("#providerSelect")).to_have_value("gmail")
+                page.keyboard.press("Escape")
+                page.unroute("**/api/account", account_error)
 
                 # ─── With a mailbox, the mail controls come back ───
                 manager.accounts.add(

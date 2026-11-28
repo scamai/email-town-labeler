@@ -1484,11 +1484,27 @@ class Workbench:
             raise ValueError("You can connect up to 32 accounts")
         job = uuid.uuid4().hex
         with self.lock:
-            if any(j["status"] == "pending" for j in self.jobs.values()):
+            pending = next((key for key, j in self.jobs.items() if j["status"] == "pending"), None)
+            if pending:
+                log.info("account connection %s: another attempt is already active", pending[:8])
                 raise ValueError("Finish connecting the current account first")
-            self.jobs = {job: {"id": job, "status": "pending", "message": "Connecting account"}}
+            details = {"id": job, "status": "pending", "message": "Connecting account"}
+            if provider == "gmail":
+                details.update(message="Finish Google sign-in in your browser", cancellable=True)
+            self.jobs = {job: details}
+            log.info("account connection %s: started provider=%s", job[:8], provider)
+            self._touch()
         threading.Thread(target=self._connect, args=(job, name, provider, dict(data)), daemon=True).start()
         return {"ok": True, "job": job}
+
+    def cancel_connection(self, job: str):
+        with self.lock:
+            if not isinstance(job, str) or not self.jobs.get(job, {}).get("cancellable"):
+                raise ValueError("This sign-in is no longer waiting in your browser")
+            self.jobs[job] = {"id": job, "status": "cancelled", "message": "Google sign-in cancelled"}
+            log.info("account connection %s: cancelled", job[:8])
+            self._touch()
+        return {"ok": True}
 
     def _enroll_verified(self, name, provider, settings, aid, existing):
         candidate = {"id": aid, "provider": provider, "settings": settings}
@@ -1513,6 +1529,8 @@ class Workbench:
         self.accounts.bind_identity(aid, identity)
 
     def _connect(self, job: str, name: str, provider: str, data: dict):
+        aid = None
+        phase = "setup"
         try:
             existing = self.accounts.get(data["reconnect_id"]) if data.get("reconnect_id") else None
             aid = existing["id"] if existing else uuid.uuid4().hex
@@ -1531,6 +1549,7 @@ class Workbench:
                     raise ValueError("Enter an app-specific password")
                 account = {"id": aid, "settings": settings, "provider": "imap"}
                 test = ImapReader(account, password=password)
+                phase = "verify-mailbox"
                 try:
                     test.list(1)
                 finally:
@@ -1542,7 +1561,7 @@ class Workbench:
                 else:
                     self.accounts.add(name, "imap", settings, account_id=aid)
             elif provider == "gmail":
-                from google_auth_oauthlib.flow import InstalledAppFlow
+                from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
 
                 client = google_client_config(self.paths)
                 if client is None:
@@ -1550,17 +1569,34 @@ class Workbench:
                         "Google sign-in is not set up in this copy. Import a Google OAuth client file,"
                         " or add Gmail as Other email with an app password"
                     )
-                paths = Paths.default(self.root / "accounts" / uuid.uuid4().hex).ensure()
                 flow = InstalledAppFlow.from_client_config(
                     client[0], ["https://www.googleapis.com/auth/gmail.modify"]
                 )
-                credentials = flow.run_local_server(
-                    port=0,
-                    open_browser=True,
-                    timeout_seconds=180,
-                    authorization_prompt_message="",
-                    success_message="Account connected. Close this page and return to Email Town.",
-                )
+                phase = "browser-sign-in"
+                log.info("account connection %s: waiting for Google browser sign-in", job[:8])
+                try:
+                    credentials = flow.run_local_server(
+                        port=0,
+                        open_browser=True,
+                        timeout_seconds=180,
+                        authorization_prompt_message="",
+                        success_message="Return to Email Town to check the status of your sign-in.",
+                    )
+                except WSGITimeoutError as error:
+                    phase = "browser-timeout"
+                    raise ValueError(
+                        "Google sign-in timed out. Choose Add account or Reconnect to try again."
+                    ) from error
+                with self.lock:
+                    # Cancellation wins until verification starts. A late callback must never save credentials.
+                    details = self.jobs.get(job)
+                    if details is None or details["status"] != "pending":
+                        return
+                    self.jobs[job] = {"id": job, "status": "pending", "message": "Verifying Google mailbox"}
+                    phase = "verify-mailbox"
+                    log.info("account connection %s: verifying Google mailbox", job[:8])
+                    self._touch()
+                paths = Paths.default(self.root / "accounts" / uuid.uuid4().hex).ensure()
                 save_credentials(credentials, paths.token)
                 self._enroll_verified(
                     name,
@@ -1584,6 +1620,8 @@ class Workbench:
                 ):
                     raise ProviderError("Microsoft returned an unexpected sign-in URL. Try again.")
                 with self.lock:
+                    phase = "device-sign-in"
+                    log.info("account connection %s: waiting for Microsoft device sign-in", job[:8])
                     self.jobs[job].update(
                         message="Enter the code on the Microsoft page and grant permission to read, send and manage mail",
                         user_code=flow["user_code"],
@@ -1609,6 +1647,7 @@ class Workbench:
                         break
                 token_path = self.root / "accounts" / uuid.uuid4().hex / "microsoft-token.json"
                 save_microsoft_token(token_path, result)
+                phase = "verify-mailbox"
                 self._enroll_verified(
                     name, "microsoft", {"client_id": client_id, "token_path": str(token_path)}, aid, existing
                 )
@@ -1620,15 +1659,30 @@ class Workbench:
                     "status": "complete",
                     "message": "Account connected. Loading mail",
                 }
+                log.info("account connection %s: connected provider=%s", job[:8], provider)
+                self._touch()
             self.refresh()
         except Exception as e:  # noqa: BLE001 - async connection jobs report safe errors in the UI
-            log.warning("connecting a %s account failed (%s)", provider, type(e).__name__)
             with self.lock:
-                self.readers.pop(aid, None)
+                details = self.jobs.get(job)
+                if details is None or details["status"] != "pending":
+                    return
+                log.warning(
+                    "account connection %s: failed provider=%s phase=%s (%s)",
+                    job[:8],
+                    provider,
+                    phase,
+                    type(e).__name__,
+                )
+                if aid is not None:
+                    self.readers.pop(aid, None)
                 self.jobs[job] = {
                     "id": job,
                     "status": "error",
+                    "retry_google": provider == "gmail",
+                    "reconnect_id": data.get("reconnect_id"),
                     "message": safe_error(e)
                     if isinstance(e, (ProviderError, ValueError))
                     else "Connection did not complete. Try again (" + type(e).__name__ + ")",
                 }
+                self._touch()

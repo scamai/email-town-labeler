@@ -33,6 +33,39 @@ APP_CSP = (
     "frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 )
 SLOW_GET_MS = 500  # a GET that worked is logged only when slower; /api/state is a long poll and never logged
+# Use route names in diagnostics. An unrecognized path can contain arbitrary client data.
+LOG_API_ROUTES = frozenset(
+    [
+        "account",
+        "account-action",
+        "account-cancel",
+        "action",
+        "attachment",
+        "bundle",
+        "draft",
+        "draft-delete",
+        "drafts",
+        "folder",
+        "google-client",
+        "image",
+        "load-more",
+        "mail-action",
+        "mail-job",
+        "mail-undo",
+        "mark-read",
+        "message",
+        "message-view",
+        "panes",
+        "prefetch",
+        "proof",
+        "refresh",
+        "send",
+        "session",
+        "setup",
+        "shutdown",
+        "undo",
+    ]
+)
 log = logging.getLogger("email_town_labeler.desktop.http")
 ui_log = logging.getLogger("email_town_labeler.desktop.ui")
 # What the page may write into desktop.log: event names, message-key prefixes, counts and command words.
@@ -127,12 +160,13 @@ class Handler(BaseHTTPRequestHandler):
             path = "/view/image" if "/image/" in path else "/view"
         elif not path.startswith("/api/") or path in ("/api/state", "/api/ui-log"):
             return
-        if not command:
-            return
+        elif path.removeprefix("/api/") not in LOG_API_ROUTES:
+            path = "/api/unknown"
+        method = command if command in ("GET", "POST", "HEAD", "OPTIONS") else "OTHER"
         ms = (time.perf_counter() - started) * 1000
         failed = self._status is None or self._status >= 400
-        if command == "POST" or ms >= SLOW_GET_MS or failed:
-            log.info("%s %s %s %.0f ms", command, path, self._status, ms)
+        if method == "POST" or ms >= SLOW_GET_MS or failed:
+            log.info("%s %s %s %.0f ms", method, path, self._status, ms)
 
     def _response(
         self, status, body, *, content_type="application/json; charset=utf-8", download=None, csp=APP_CSP
@@ -374,6 +408,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = manager.undo(data.get("token", ""))
             elif path == "/api/account":
                 result = manager.connect(data)
+            elif path == "/api/account-cancel":
+                result = manager.cancel_connection(data.get("id"))
             elif path == "/api/google-client":
                 result = save_google_client(manager.paths, data.get("client"))
             elif path == "/api/account-action":

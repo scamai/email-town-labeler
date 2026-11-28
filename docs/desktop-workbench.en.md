@@ -51,7 +51,9 @@ Windows `%LOCALAPPDATA%\email-town-labeler\`, Linux `~/.local/share/email-town-l
 mail content. To make "what happened to this message" answerable it records, by the first 8 characters of
 each message's opaque key: every open and how (click, `j`/`k`, Shift+J, auto-advance, arrows), selection
 changes, handled shortcut keys, mailbox actions and their per-message results, each open-to-read decision,
-and read/star changes the mailbox reported on sync. The page's events pass through a filter that keeps
+and read/star changes the mailbox reported on sync. Select All logs the number of rows shown and selected.
+Account setup logs its phase and the first eight characters of its attempt ID. HTTP diagnostics record route
+names and timings. The page's events pass through a filter that keeps
 only short tokens, so subjects, addresses and text cannot be written. Other libraries are logged only from WARNING, and then by logger name, level and
 exception type without their text, because such a line can carry a request URL or a credential. To check a download, run the binary with `--self-check`; it reports what the app can load
 without opening a window or touching your data:
