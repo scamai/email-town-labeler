@@ -4,6 +4,7 @@ import http.client
 import json
 import logging
 import re
+import socket
 import threading
 import time
 from pathlib import Path
@@ -87,6 +88,41 @@ def test_assets_and_request_limits(server):
         == 415
     )
     assert request(server, "/api/session", method="POST", data={"token": "x" * MAX_BODY})[0] == 413
+
+
+def test_oversized_post_rejects_and_consumes_buffered_body_before_close(server, monkeypatch):
+    finished = threading.Event()
+    unread = []
+    finish = server_module.Handler.finish
+
+    def record_unread(handler):
+        try:
+            unread.append(handler.rfile.read(1))
+        finally:
+            finish(handler)
+            finished.set()
+
+    monkeypatch.setattr(server_module.Handler, "finish", record_unread)
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+    try:
+        conn.request(
+            "POST",
+            "/api/session",
+            body=b"x" * (MAX_BODY + 1),
+            headers={
+                "Origin": server.origin,
+                "X-Email-Town": "local",
+                "Content-Type": "application/json",
+            },
+        )
+        conn.sock.shutdown(socket.SHUT_WR)
+        response = conn.getresponse()
+        assert response.status == 413
+        assert json.loads(response.read()) == {"error": "Request is too large or invalid"}
+    finally:
+        conn.close()
+    assert finished.wait(2)
+    assert unread == [b""]
 
 
 def test_loopback_http_serves_without_reverse_dns(monkeypatch):
