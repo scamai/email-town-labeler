@@ -266,6 +266,9 @@ contain breaking changes; they are called out.
   scroll position and geometry; repeated keys keep focus, removed rows advance it, and undo restores the
   reopened row. Row actions resolve current state when clicked rather than retaining stale handlers.
 
+- **Oversized desktop requests receive a clear error.** After replying, the local server briefly drains
+  queued request bytes so Windows can deliver the response before the connection closes.
+
 ## [0.1.6] - 2026-11-09
 
 ### Fixed

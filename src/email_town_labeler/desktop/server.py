@@ -12,8 +12,10 @@ import threading
 import time
 import webbrowser
 from collections import OrderedDict
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from socket import SHUT_WR
 from socketserver import TCPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -330,6 +332,25 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - provider details never reach the page
             self._response(503, {"error": "Mail is temporarily unavailable. Try again shortly"}, csp=csp)
 
+    def _drain_rejected_post(self, length):
+        # Closing with unread request bytes can discard the 413 on Windows. Finish sending
+        # the reply, then give the peer a bounded chance to finish an in-flight body.
+        self.close_connection = True
+        deadline = time.monotonic() + 0.25
+        remaining = min(length, 2 * MAX_BODY)
+        with suppress(OSError):
+            self.wfile.flush()
+            self.connection.shutdown(SHUT_WR)
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(min(remaining, 8192))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+
     def do_POST(self):
         if not self._boundary(write=True):
             return
@@ -348,6 +369,8 @@ class Handler(BaseHTTPRequestHandler):
         max_body = 29 * 1024 * 1024 if path in ("/api/send", "/api/draft") else MAX_BODY
         if not 0 <= length <= max_body:
             self._response(413, {"error": "Request is too large or invalid"})
+            if length > max_body:
+                self._drain_rejected_post(length)
             return
         try:
             data = json.loads(self.rfile.read(length))
