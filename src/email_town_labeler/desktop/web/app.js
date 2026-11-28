@@ -1552,6 +1552,18 @@
         cancel.addEventListener("click", () => cancelGoogleSignIn(job.id));
         item.append(" ", cancel);
       }
+      if (job.retry_google) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "button button-secondary button-small";
+        retry.textContent = "Retry Google sign-in";
+        retry.addEventListener("click", () => {
+          const account = job.reconnect_id ? accountById(job.reconnect_id) : null;
+          if (job.reconnect_id && !account) return;
+          openAccountForm(account, "gmail");
+        });
+        item.append(" ", retry);
+      }
       if (job.user_code) {
         const code = document.createElement("strong");
         code.textContent = ` Code: ${text(job.user_code)}`;
@@ -2110,7 +2122,7 @@
     openMessage(id, { retry: true });
   });
   els.restart.addEventListener("click", () => window.location.reload());
-  async function openAccountForm(account = null) {
+  async function openAccountForm(account = null, provider = null) {
     await loadSetup();
     els.accountForm.reset();
     delete els.imapUsername.dataset.auto;
@@ -2142,7 +2154,7 @@
     }
     // A new account starts on the route that works in this copy: Google sign-in when it ships with one,
     // otherwise the email-address form (app password), which also covers Gmail.
-    if (!account) els.provider.value = state.setup?.google_signin ? "gmail" : "imap";
+    if (!account) els.provider.value = provider || (state.setup?.google_signin ? "gmail" : "imap");
     setProviderFields();
     els.accountDialog.showModal();
     if (!account && els.provider.value === "imap") els.imapEmail.focus();

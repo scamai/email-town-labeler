@@ -40,7 +40,7 @@ def make_workbench(tmp_path: Path, reader=None):
     )
 
 
-def test_cancelled_google_sign_in_allows_retry_and_ignores_late_callback(tmp_path, monkeypatch):
+def test_cancelled_google_sign_in_allows_retry_and_ignores_late_callback(tmp_path, monkeypatch, caplog):
     workbench = make_workbench(tmp_path)
     waiting, callback, retrying = threading.Event(), threading.Event(), threading.Event()
     workers = []
@@ -71,7 +71,8 @@ def test_cancelled_google_sign_in_allows_retry_and_ignores_late_callback(tmp_pat
         run_local_server = staticmethod(sign_in)
 
     try:
-        first = workbench.connect({"provider": "gmail"})["job"]
+        caplog.set_level("INFO", logger="email_town_labeler.desktop")
+        first = workbench.connect({"provider": "gmail", "name": "private-display-name"})["job"]
         assert waiting.wait(5)
         with pytest.raises(ValueError, match="current account first"):
             workbench.connect({"provider": "gmail"})
@@ -83,7 +84,11 @@ def test_cancelled_google_sign_in_allows_retry_and_ignores_late_callback(tmp_pat
             worker.join(5)
         assert list(workbench.jobs) == [second]
         assert workbench.jobs[second]["status"] == "error"
+        assert workbench.jobs[second]["retry_google"] is True
         assert "timed out" in workbench.jobs[second]["message"]
+        assert f"account connection {first[:8]}: cancelled" in caplog.text
+        assert f"account connection {second[:8]}: failed provider=gmail phase=browser-timeout" in caplog.text
+        assert "private-display-name" not in caplog.text
         assert not saved
         assert not workbench.accounts.all()
     finally:

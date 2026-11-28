@@ -166,13 +166,15 @@ def test_a_fast_failing_get_and_the_formatted_view_are_logged_without_ids_or_tok
         request(server, "/api/message?id=secret-message-id", auth=True)
         request(server, "/view/secret-view-token")  # expired or unknown token: 404
         request(server, "/view/secret-view-token/image/secret-attachment")
+        request(server, "/api/secret-path-segment?secret=query", auth=True)
         deadline = time.monotonic() + 2
-        while len(caplog.records) < 3 and time.monotonic() < deadline:
+        while len(caplog.records) < 4 and time.monotonic() < deadline:
             time.sleep(0.01)
     lines = [r.getMessage() for r in caplog.records]
-    assert len(lines) == 3, lines
+    assert len(lines) == 4, lines
     assert re.fullmatch(r"GET /api/message 400 \d+ ms", lines[0]), lines
     assert re.fullmatch(r"GET /view 404 \d+ ms", lines[1]) and re.fullmatch(
         r"GET /view/image 404 \d+ ms", lines[2]
     )
     assert "secret" not in caplog.text
+    assert re.fullmatch(r"GET /api/unknown 404 \d+ ms", lines[3]), lines
