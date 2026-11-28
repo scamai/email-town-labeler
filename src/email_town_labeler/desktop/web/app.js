@@ -821,6 +821,20 @@
     renderScope();
     ensureListFocus(0);
   }
+  function syncSectionTrash(button, category, messages) {
+    const ids = messages.slice(0, 500).map((message) => message.id);
+    const name = categoryById(category)?.name || category;
+    const capped = ids.length < messages.length;
+    button.textContent = capped ? "Trash 500" : "Trash all";
+    button.setAttribute("aria-label", `Move ${ids.length} loaded ${name} messages to Trash`);
+    button.title = capped ? "Moves the newest 500 shown messages" : "Moves all shown messages";
+    const host = window.EmailTownMailHost;
+    button.disabled = state.stale || !host?.mailAllowed?.("trash", ids);
+    button.onclick = () => {
+      if (!host?.mailBusy?.())
+        host?.mailAction?.("trash", ids, "section", name);
+    };
+  }
   function createBundleRow(category) {
     const row = document.createElement("article");
     row.className = "bundle-row";
@@ -860,7 +874,11 @@
       uiLog("bundle-archive", { category, count: ids.length });
       window.EmailTownMailHost?.mailAction?.("archive", ids, "bundle");
     });
-    meta.append(open, archive);
+    const trash = document.createElement("button");
+    trash.type = "button";
+    trash.className = "text-button bundle-trash";
+    trash.dataset.focusKey = `bundle-trash-${category}`;
+    meta.append(open, archive, trash);
     body.append(title, meta);
     row.append(lead, body);
     row.addEventListener("click", (event) => {
@@ -911,6 +929,7 @@
     archive.setAttribute("aria-label", `Archive ${scope} in ${name}`);
     archive.title = ids.length < n ? `Archives the newest ${ids.length}; run it again for the rest` : "";
     archive.disabled = !(window.EmailTownMailHost?.mailAllowed?.("archive", ids) ?? true);
+    syncSectionTrash(row.querySelector(".bundle-trash"), group.category, group.messages);
   }
   function syncRow(row, message) {
     row.classList.toggle("is-unread", Boolean(message.unread));
@@ -980,6 +999,8 @@
     if (state.activeId) updatePreviewPosition();
     const focus = saveFocus();
     const messages = filteredMessages();
+    if (!$("bundleBar").hidden)
+      syncSectionTrash($("sectionTrash"), state.filters.category, messages);
     if (state.filters.unread) {
       const shown = unreadShown();
       messages.forEach((message) => shown.add(message.id));

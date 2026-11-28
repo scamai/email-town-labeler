@@ -914,9 +914,13 @@ input[type="checkbox"] {
 .bundle-row .bundle-senders {
   color: var(--muted);
 }
-.bundle-archive {
+.bundle-row .row-meta {
+  height: 24px;
+}
+.bundle-archive,
+.bundle-trash {
   flex-shrink: 0;
-  min-height: 20px;
+  min-height: 24px;
   padding: 0;
   font-size: 12px;
 }
