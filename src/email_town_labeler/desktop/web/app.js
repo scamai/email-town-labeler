@@ -724,17 +724,22 @@
     renderFilters();
     renderList();
   }
+  let requestingMore = false;
+  let moreStarted = false;
   function renderMailboxNotice() {
-    const truncated = state.accounts.filter((account) => account.truncated);
+    const truncated = state.accounts.some((account) => account.enabled && account.truncated);
     const loaded = state.accounts.reduce(
       (sum, account) => sum + (Number(account.loaded) || 0),
       0,
     );
-    els.loadMoreBar.hidden = truncated.length === 0;
-    els.loadMore.disabled = state.limit >= 1000;
-    els.loadedSummary.textContent = truncated.length
+    const loading = requestingMore || (moreStarted && state.refreshing);
+    if (!loading) moreStarted = false;
+    els.loadMoreBar.hidden = !truncated;
+    els.loadMore.disabled = loading || state.refreshing || state.limit >= 1000;
+    const summary = truncated
       ? `Loaded ${state.folder || "inbox"} messages: ${loaded}${state.limit >= 1000 ? " · 1,000 per-account limit reached" : ""}`
       : "";
+    setText(els.loadedSummary, loading ? "Loading more mail…" : summary);
   }
 
   const rowNodes = new Map();
@@ -2275,18 +2280,50 @@
     performAction(ids, "category", els.categorySelect.value, "category-dialog", rule);
     els.categoryDialog.close();
   });
-  els.loadMore.addEventListener("click", async () => {
-    els.loadMore.disabled = true;
+  async function loadMoreMail(automatic) {
+    if (
+      !state.initialized || state.authLost || els.loadMoreBar.hidden || els.loadMore.disabled
+    ) return;
+    if (automatic) {
+      const canLoad = state.accounts.some((account) =>
+        account.enabled && account.truncated && account.status === "ready" &&
+        (state.filters.account === "all" || account.id === state.filters.account)
+      );
+      if (state.stale || !canLoad) return;
+    }
+    requestingMore = true;
+    renderMailboxNotice();
     try {
-      await api("/api/load-more", { method: "POST", body: "{}" });
-      showToast("Loading more mail");
+      const result = await api("/api/load-more", {
+        method: "POST",
+        body: JSON.stringify({ automatic, folder: state.folder, limit: state.limit }),
+      });
+      moreStarted = result.started;
       await loadState();
     } catch (error) {
+      moreStarted = false;
       showToast(error.message);
     } finally {
-      els.loadMore.disabled = false;
+      requestingMore = false;
+      renderMailboxNotice();
     }
-  });
+  }
+  els.loadMore.addEventListener("click", () => loadMoreMail(false));
+  function loadNearListEnd() {
+    const list = els.messageList;
+    if (list.clientHeight && list.scrollHeight - list.clientHeight - list.scrollTop <= 160)
+      loadMoreMail(true);
+  }
+  let previousListTop = 0;
+  els.messageList.addEventListener("scroll", () => {
+    const top = els.messageList.scrollTop;
+    if (top > previousListTop) loadNearListEnd();
+    previousListTop = top;
+  }, { passive: true });
+  // A short filtered list or collapsed Inbox can already be at the bottom without a scrollbar.
+  els.messageList.addEventListener("wheel", (event) => {
+    if (event.deltaY > 0 && !event.ctrlKey) loadNearListEnd();
+  }, { passive: true });
   // The mail operations module is intentionally a thin client-side extension;
   // it receives the authenticated API and live workbench state without
   // exposing the session token or other credentials globally.

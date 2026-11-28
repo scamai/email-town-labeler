@@ -658,6 +658,30 @@ def test_an_expired_sign_in_is_not_retried_every_minute_until_refresh_or_reconne
     workbench.close()
 
 
+def test_load_more_accepts_the_current_window_once_and_leaves_signed_out_accounts_alone(tmp_path):
+    workbench, readers, first, second = _workbench(tmp_path)
+    built = []
+    factory = workbench.reader_factory
+    workbench.reader_factory = lambda account: built.append(account["id"]) or factory(account)
+    readers[first] = ExpiredReader(RefreshError("invalid_grant: Token has been expired or revoked."))
+    readers[second] = FakeReader([])
+    try:
+        workbench._refresh()
+        assert not workbench.load_more(folder="archive", limit=100, automatic=True)["started"]
+        assert workbench.load_more(folder="inbox", limit=100, automatic=True)["started"]
+        assert not workbench.load_more(folder="inbox", limit=100, automatic=True)["started"]
+        _settle(workbench)
+        assert workbench.snapshot()["limit"] == 200
+        assert built.count(first) == 1
+
+        assert workbench.load_more(folder="inbox", limit=200)["started"]
+        _settle(workbench)
+        assert workbench.snapshot()["limit"] == 300
+        assert built.count(first) == 2
+    finally:
+        workbench.close()
+
+
 def test_list_lines_name_the_account_and_keep_connect_time_out_of_lock_wait(tmp_path, caplog):
     workbench, readers, first, second = _workbench(tmp_path)
     readers[first] = FakeReader([_record("a")])

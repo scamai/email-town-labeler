@@ -371,9 +371,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._response(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
-            if path in ("/api/refresh", "/api/load-more"):
-                manager.refresh(more=path == "/api/load-more", retry_signed_out=True)  # the user asked
+            if path == "/api/refresh":
+                manager.refresh(retry_signed_out=True)  # the user asked
                 result = {"ok": True}
+            elif path == "/api/load-more":
+                result = manager.load_more(
+                    folder=data.get("folder"),
+                    limit=data.get("limit"),
+                    automatic=data.get("automatic") is True,
+                )
             elif path == "/api/folder":
                 result = manager.change_folder(data.get("folder"))
             elif path == "/api/mail-action":

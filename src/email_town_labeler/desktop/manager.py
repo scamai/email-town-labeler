@@ -464,6 +464,20 @@ class Workbench:
                     # Local edits and clock-only changes need no notify: re-check at least twice a second.
                     self.changed.wait(min(0.5, remaining))
 
+    def load_more(self, *, folder=None, limit=None, automatic=False):
+        """Expand the displayed window once, even when multiple clients reached its end."""
+        with self.lock:
+            if (
+                self.stop.is_set()
+                or self.limit >= 1000
+                or (folder is not None and folder != self.folder)
+                or (limit is not None and limit != self.limit)
+                or (automatic and (folder is None or limit is None or self.refreshing))
+            ):
+                return {"ok": True, "started": False}
+            self.refresh(more=True, retry_signed_out=not automatic)
+            return {"ok": True, "started": True}
+
     def refresh(self, *, more=False, retry_signed_out=False):
         with self.lock:
             if more:
