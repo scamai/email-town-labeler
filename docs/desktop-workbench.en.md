@@ -174,7 +174,7 @@ until it is archived.)
 
 **Bundles.** In the Inbox, Newsletters, Promotions, Updates, Orders & bills and Travel each collapse into one
 row, placed where its newest message would be, with how many messages and how many unread, and the first
-senders. Action needed, New sender and People always stay as their own rows. Click a bundle to open its
+senders. Action needed, New sender and Other mail always stay as their own rows. Click a bundle to open its
 messages; **Archive all** archives the whole bundle, with the same 5-second Undo. Inside an opened bundle,
 **Show one by one** lists that category's messages individually in the Inbox again (**Bundle them** undoes
 it); the choice is kept on this device. A search, a chosen category or another folder always lists messages
@@ -207,13 +207,12 @@ in the toast keeps it unsent and reopens it in the editor; quitting inside the w
 An IMAP account sends through the SMTP server you enter, over TLS (STARTTLS or implicit TLS) only. On an IMAP
 server without UID MOVE, Archive, Trash and Restore are refused and nothing is deleted.
 
-Existing Gmail project labels supply categories directly. Other mail without one uses one shared local model; your own Sent mail is not classified.
-**People** is the model's "none of these": mail written to you by a person (a colleague's reply, a forwarded thread)
-rather than sent by a service, so it needs no category. It also holds mail the model was not sure enough about: a
-class below its confidence bar (`[model] min_confidence`, 0.55 by default; `[policy] action_threshold` for Action
+Existing Gmail project labels supply categories directly. Messages without one use a shared local model.
+**Other mail** holds messages without a specific category, including ordinary correspondence and messages the model
+was unsure about. A class below its confidence bar (`[model] min_confidence`, 0.55 by default; `[policy] action_threshold` for Action
 needed) counts as none of these. Mail still waiting for the model is listed there too until
 it is classified (the reader says **Sorting…**); the category's tooltip counts it as awaiting classification.
-Your own Sent mail reads **Not classified** and is not counted under People.
+Your own Sent mail reads **Not classified** and is not counted under Other mail.
 Local overrides take precedence and are not written back to the provider.
 
 **The model learns from the categories you choose.** Each model decision keeps the model's scores over the
@@ -286,7 +285,7 @@ Apple Mail (Ctrl on Windows and Linux).
 |---|---|
 | <kbd>j</kbd> / <kbd>k</kbd> (or <kbd>↓</kbd> / <kbd>↑</kbd>) | Next (older) / previous (newer) message |
 | <kbd>/</kbd> or <kbd>⌘F</kbd> | Search |
-| <kbd>⌘A</kbd> | Select the open message's text, not the folders, list or bundles (in a field it selects the field) |
+| <kbd>⌘A</kbd> | Select loaded messages in the current filtered list (up to 500), the message text in the reader, or the text in an input field |
 | <kbd>g</kbd> then <kbd>i</kbd> / <kbd>s</kbd> / <kbd>a</kbd> / <kbd>t</kbd> | Inbox, Sent, Archive, Trash |
 | <kbd>x</kbd> | Select or deselect the open message |
 | <kbd>Shift</kbd>-click · <kbd>⌘</kbd>-click | Select a range (rows or checkboxes) · add or remove one message without opening it |
@@ -324,7 +323,7 @@ adapt to light/dark mode for readable text. This does not repaint provider label
 | Promotions | Rose |
 | Travel | Teal-blue |
 | Updates | Gold |
-| People | Slate |
+| Other mail | Slate |
 
 Labels remain visible, and selected categories have a checkmark plus an inset edge. This follows
 [W3C's guidance to supplement color with text or shape](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html).

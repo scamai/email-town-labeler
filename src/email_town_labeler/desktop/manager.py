@@ -68,7 +68,7 @@ CATEGORY_NAMES = {
     "travel": "Travel",
     "updates": "Updates",
     # The model's "none of these": mail written by people (colleagues, replies), not a failure to classify.
-    "unknown": "People",
+    "unknown": "Other mail",
 }
 
 

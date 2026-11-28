@@ -1,9 +1,9 @@
-"""⌘A (Ctrl A off the Mac) selects the open message's text, never the folders, the list or the bundles.
+"""⌘A (Ctrl A off the Mac) selects the filtered mail list or the reader's text.
 
 Run: uv run --no-project --with-editable '.[dev]' --with playwright python scripts/check_select_all_ui.py
 
 Read where the user sees it, the document's own selection:
-- no message open: ⌘A selects nothing (before, the whole window: folders, rows, bundle rows);
+- in the list: ⌘A selects the loaded rows in the current filter and excludes collapsed bundles;
 - a plain-text message: exactly its body, not the "Show formatted" bar, the subject or a row;
 - a formatted (HTML) message: the text inside its frame, and nothing in the window around it; focus
   stays with the app, so k still moves to the newer message;
@@ -96,10 +96,12 @@ def main() -> int:
                 mod = "Meta" if page.evaluate("/Mac/.test(navigator.platform)") else "Control"
                 expect(page.locator(".bundle-row")).to_have_count(1)
 
-                # ─── No message open: nothing, not the window ───
-                page.locator("body").click(position={"x": 5, "y": 5})
+                # ─── The list selects its rows, leaving the collapsed bundle alone ───
+                page.locator("#messageList").focus()
                 page.keyboard.press(f"{mod}+a")
+                expect(page.locator(".row-check:checked")).to_have_count(2)
                 assert page.evaluate(SELECTED) == "", page.evaluate(SELECTED)[:200]
+                page.keyboard.press("Escape")
 
                 # ─── A plain message: its body only ───
                 page.locator(".message-row .row-subject", has_text="Plain one").click()
@@ -131,6 +133,23 @@ def main() -> int:
                 page.keyboard.press(f"{mod}+a")
                 ends = page.locator("#searchInput").evaluate("e => [e.selectionStart, e.selectionEnd]")
                 assert ends == [0, len("bundled")], ends
+
+                # ─── Back in the list, the search filter defines what can be selected ───
+                page.locator("#searchInput").fill("plain")
+                expect(page.locator(".message-row")).to_have_count(1)
+                expect(page.locator("#selectionCount")).to_have_text("1 match in loaded mail")
+                page.locator("#messageList").focus()
+                page.keyboard.press(f"{mod}+a")
+                expect(
+                    page.locator(".message-row").filter(has=page.locator(".row-check:checked"))
+                ).to_contain_text("Plain one")
+                page.keyboard.press(f"{mod}+a")
+                expect(page.locator(".row-check:checked")).to_have_count(1)
+                expect(page.locator("#selectionCount")).to_have_text("1 selected · 1 shown")
+                page.locator("#searchInput").fill("a subject that does not exist")
+                expect(page.locator("#messageList")).to_contain_text(
+                    "Search checks the subject and sender of loaded mail in Inbox."
+                )
                 assert not errors, errors
                 context.close()
                 print(f"{engine}: ok")

@@ -35,12 +35,18 @@ The user requested implementation through a usable local app, not a sequence of 
 ## Remaining product work
 
 - [x] Desktop category corrections feed on-device learning (personal head in the workbench's `personal.json`, #79).
+- [x] Clarify loaded-mail search and filtered selection, rename the catch-all to Other mail,
+  and report Google sign-in phases with cancellation and retry in the desktop UI.
+- [ ] Search mail history across folders. Keep the search scope and the scope of any subsequent
+  bulk action visible.
+- [ ] Show the final outcome of bulk actions, with retry limited to confirmed failures.
+  Make quitting during the send undo window an explicit choice.
 - [ ] Optional write-back of desktop corrections to provider labels/categories; desktop corrections do not yet
   reach the Gmail labeler's own learning.
 - [ ] Incremental Graph/IMAP sync, custom-folder scope, and broader history beyond the bounded per-folder window.
 - [ ] Account disconnect/revocation/removal policy, without erasing other accounts or silently discarding workflow state.
-- [ ] Multi-account resource measurements and consented Chinese-language quality evaluation; historical one-mailbox
-  model results do not prove new-user recall or false-positive rates.
+- [ ] Measure multi-account resource use and review classification on consented Chinese and bilingual
+  mail. Count messages requiring a reply or deadline follow-up that land outside Action needed.
 - [ ] Public distribution: OAuth verification/public client strategy, Windows code signing (macOS releases are
   signed and notarized: docs/releasing.md), update/rollback/uninstall.
   Neither the local launcher nor the app is a complete replacement for an email client yet.

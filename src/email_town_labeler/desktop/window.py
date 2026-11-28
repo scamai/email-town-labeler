@@ -327,17 +327,52 @@ def show_error(webview: Any, message: str, log_path: Path) -> int:
 
 
 def _mac_menus() -> None:
-    """Add what pywebview's default macOS menus lack: Edit > Undo ⌘Z / Redo ⇧⌘Z, Window > Minimize ⌘M / Zoom.
-
-    Cut, copy, paste, select all, hide and quit come from pywebview. Logs the resulting menus, so a run
-    shows that the items exist (desktop.log: "macOS menus: ...").
-    """
+    """Complete pywebview's menus and route native Select All through the current pane."""
     try:
         import AppKit
         from PyObjCTools import AppHelper
     except ImportError:
         return
-    AppHelper.callAfter(complete_mac_menus, AppKit)
+    AppHelper.callAfter(_configure_mac_menus, AppKit)
+
+
+def _configure_mac_menus(appkit: Any) -> None:
+    complete_mac_menus(appkit)
+    import objc
+    from webview.platforms.cocoa import BrowserView
+
+    app = appkit.NSApplication.sharedApplication()
+    delegate, main = app.delegate(), app.mainMenu()
+    if delegate is None or main is None:
+        return
+
+    def emailTownSelectAll_(_self, sender):
+        browser = BrowserView.get_instance("window", app.keyWindow())
+
+        def finish(handled, _error):
+            if not handled:
+                app.sendAction_to_from_("selectAll:", None, sender)
+
+        if browser is None or browser.webview is None:
+            finish(False, None)
+            return
+        browser.webview.evaluateJavaScript_completionHandler_(
+            "Boolean(window.EmailTownShortcuts?.selectAll())", finish
+        )
+
+    for item in main.itemArray():
+        submenu = item.submenu()
+        if submenu is None:
+            continue
+        for command in submenu.itemArray():
+            if command.action() == "selectAll:":
+                if not hasattr(delegate, "emailTownSelectAll_"):
+                    objc.classAddMethods(
+                        type(delegate), [objc.selector(emailTownSelectAll_, signature=b"v@:@")]
+                    )
+                command.setTarget_(delegate)
+                command.setAction_("emailTownSelectAll:")
+                return
 
 
 def complete_mac_menus(appkit: Any) -> str:
