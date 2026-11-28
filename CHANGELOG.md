@@ -7,6 +7,8 @@ contain breaking changes; they are called out.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-11-28
+
 ### Added
 
 - **Trash all in an Inbox section.** Move the shown mail in Promotions or another bundleable section
@@ -138,6 +140,12 @@ contain breaking changes; they are called out.
   contrast in light and dark mode, and People is a grey ring rather than one more colour.
 
 ### Fixed
+
+- **Recover from interrupted Google sign-in.** Cancel a pending browser connection or retry after a timeout.
+  Connection diagnostics identify the failed phase without logging OAuth codes or email contents.
+- **Mail scope follows the current view.** Select All applies to visible, loaded rows, while a message or
+  text field keeps its own Select All behavior. Search identifies its loaded-mail scope and the catch-all
+  category appears as Other mail.
 
 - **Quitting no longer drops a mail action halfway, and closing the window no longer quits on macOS.** Quitting
   waited 15 seconds for the actions you had started and then stopped them: a 102-message Trash ended after 46,
@@ -701,7 +709,8 @@ First public version.
   after setup.
 - Not on PyPI yet: install from GitHub. The PyPI publish job is off until the name is decided.
 
-[Unreleased]: https://github.com/scamai/email-town-labeler/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/scamai/email-town-labeler/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/scamai/email-town-labeler/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/scamai/email-town-labeler/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/scamai/email-town-labeler/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/scamai/email-town-labeler/compare/v0.1.3...v0.1.4

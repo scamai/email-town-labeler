@@ -116,7 +116,7 @@ email-town-labeler desktop --no-browser
 
 ### 下载版现在能连哪些邮箱
 
-从 Releases 页面下载的应用（到 v0.1.6 为止）**没有内置 Google 登录客户端，也没有内置 Microsoft 应用 ID**，
+从 Releases 页面下载的应用（到 v0.1.7 为止）**没有内置 Google 登录客户端，也没有内置 Microsoft 应用 ID**，
 所以“Google / Gmail”和“Microsoft / Outlook”两个按钮对普通用户还用不了。能直接用的是应用专用密码这条路：
 
 | 邮箱 | 下载版能不能直接用 | 怎么做 |
