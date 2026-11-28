@@ -439,12 +439,11 @@
   }
   // What the list shows. `omit` names one filter to ignore, for counts; any omit also keeps bundled
   // mail, since counts are about all of it ("bundle" ignores only the bundling).
-  // What a message's category reads as. Mail still waiting for the model is not People yet, and your own
-  // Sent mail is never classified, so neither borrows People's name.
+  // Mail awaiting classification and sent mail each have their own label.
   function categoryLabel(message) {
     if (message.source === "pending") return "Sorting…";
     if (message.source === "none") return "Not classified";
-    return categoryById(message.category)?.name || message.category || "People";
+    return categoryById(message.category || "unknown")?.name || message.category || "Other mail";
   }
   // Actions apply to the selection: never to mail the view no longer shows (inside a bundle, filtered out).
   function trimSelection() {
@@ -575,7 +574,8 @@
       const corrected = (entry.corrected || 0) + (entry.correctedAway || 0);
       const awaiting = entry.awaiting || 0;
       const active = state.filters.category === category.id;
-      const summary = `${text(category.name)}: ${unread} unread of ${total} loaded in current scope; ${automatic} sorted automatically, ${corrected} corrected by you${awaiting ? `, ${awaiting} awaiting classification` : ""}`;
+      const description = category.id === "unknown" ? ". Mail without a specific category" : "";
+      const summary = `${text(category.name)}: ${unread} unread of ${total} loaded in current scope; ${automatic} sorted automatically, ${corrected} corrected by you${awaiting ? `, ${awaiting} awaiting classification` : ""}${description}`;
       const button = sidebarEntry(`category-filter${active ? " is-active" : ""}${total ? "" : " is-empty"}`, category.name, unread, summary);
       // Choosing the selected category again shows every category.
       button.dataset.categoryFilter = active ? "all" : category.id;
@@ -1042,9 +1042,11 @@
     renderMailboxNotice();
     els.selectionToolbar.hidden = !state.messages.length;
     const inBundles = groups.reduce((sum, group) => sum + group.messages.length, 0);
-    const listed = `${messages.length} ${messages.length === 1 ? "message" : "messages"}${inBundles ? ` · ${inBundles} in bundles` : ""}`;
+    const listed = query
+      ? `${messages.length} ${messages.length === 1 ? "match" : "matches"} in loaded mail`
+      : `${messages.length} ${messages.length === 1 ? "message" : "messages"}${inBundles ? ` · ${inBundles} in bundles` : ""}`;
     els.selectionCount.textContent = state.selected.size
-      ? `${state.selected.size} selected`
+      ? `${state.selected.size} selected · ${messages.length} shown`
       : listed;
     $("clearSelectionButton").hidden = !state.selected.size;
     els.messageList.classList.toggle("has-selection", state.selected.size > 0);
@@ -1113,7 +1115,9 @@
         p.textContent = "Everything in this view is read. Turn off Unread to see it.";
       } else {
         h.textContent = "No messages match these filters";
-        p.textContent = "Try clearing a filter or search term.";
+        p.textContent = query
+          ? `Search checks the subject and sender of loaded mail in ${folderName}. Try a different search or clear a filter.`
+          : "Try clearing a filter.";
       }
       if (!empty.childElementCount) empty.append(h, p);
       els.messageList.replaceChildren(empty);
@@ -1163,18 +1167,6 @@
       const current = els.messageList.children[index];
       if (current !== row) els.messageList.insertBefore(row, current || null);
     });
-    els.selectionToolbar.hidden =
-      state.selected.size === 0 && !state.messages.length;
-    els.selectionCount.textContent = state.selected.size
-      ? `${state.selected.size} selected`
-      : listed;
-    $("clearSelectionButton").hidden = !state.selected.size;
-    els.selectAll.indeterminate =
-      messages.some((m) => state.selected.has(m.id)) &&
-      !messages.every((m) => state.selected.has(m.id));
-    els.selectAll.checked =
-      messages.length > 0 &&
-      messages.every((message) => state.selected.has(message.id));
     restoreFocus(focus);
   }
   els.messageList.addEventListener("click", (event) => {
@@ -1494,7 +1486,7 @@
     $("senderRuleRow").title = addresses.length === 1 ? addresses[0] : "";
     els.categoryDialog.showModal();
   }
-  // A sender rule chooses a real category; People and New sender are not decisions (state.RULE_CATEGORIES).
+  // Sender rules use the categories in state.RULE_CATEGORIES.
   function syncSenderRule() {
     const ruleable = !["unknown", "new_sender"].includes(els.categorySelect.value);
     $("senderRuleRow").hidden = $("senderRuleRow").dataset.eligible !== "true" || !ruleable;

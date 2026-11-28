@@ -4,8 +4,8 @@ Run: uv run --no-project --with-editable '.[dev]' --with playwright python scrip
 
 Read where the user sees it:
 - mail still waiting for the model reads "Sorting…", your own Sent mail "Not classified" and neither counts
-  under People (only mail the model put there does);
-- the "Always use this category for mail from …" box is offered for a real category, not for People or
+  under Other mail (only mail the model put there does);
+- the "Always use this category for mail from …" box is offered for a real category, not for Other mail or
   New sender, which a sender rule cannot choose (choosing one with the box ticked used to save the category
   and then fail);
 - choosing a category in the sidebar from the keyboard keeps focus on that entry (it fell to <body>);
@@ -109,11 +109,11 @@ def main() -> int:
                 page.goto(server.launch_url)
                 expect(page.locator(".bundle-row")).to_have_count(1)  # the two digests
 
-                # ─── Waiting mail is "Sorting…", not People ───
+                # ─── Waiting mail is "Sorting…", not Other mail ───
                 open_row(page, "Still being sorted")
                 expect(page.locator("#previewCategory")).to_have_text("Sorting…")
                 open_row(page, "Lunch on Friday?")
-                expect(page.locator("#previewCategory")).to_have_text("People")
+                expect(page.locator("#previewCategory")).to_have_text("Other mail")
                 page.screenshot(path=str(out / f"{engine}-people.png"))
 
                 # ─── The sender-rule box only for categories a rule can choose ───
@@ -121,7 +121,7 @@ def main() -> int:
                     page.locator("#previewMore > summary").click()
                 page.locator("#previewCategoryButton").click()
                 expect(page.locator("#categoryDialog")).to_be_visible()
-                expect(page.locator("#senderRuleRow")).to_be_hidden()  # People is preselected
+                expect(page.locator("#senderRuleRow")).to_be_hidden()  # Other mail is preselected
                 page.locator("#categorySelect").select_option("updates")
                 expect(page.locator("#senderRuleRow")).to_be_visible()
                 page.locator("#categorySelect").select_option("new_sender")
@@ -139,13 +139,13 @@ def main() -> int:
                 # ─── Selection made in a category does not follow into the bundled Inbox ───
                 expect(page.locator(".message-row")).to_have_count(2)
                 page.locator("#selectAll").check()
-                expect(page.locator("#selectionCount")).to_have_text("2 selected")
+                expect(page.locator("#selectionCount")).to_have_text("2 selected · 2 shown")
                 page.locator("#filterChips .filter-chip").click()
                 expect(page.locator(".bundle-row")).to_have_count(1)
                 expect(page.locator("#selectionCount")).not_to_contain_text("selected")
                 page.screenshot(path=str(out / f"{engine}-deselected.png"))
 
-                # ─── Sent mail: not classified, and not counted as People ───
+                # ─── Sent mail: not classified, and not counted as Other mail ───
                 people_before = people_entry(page).get_attribute("aria-label") or ""
                 page.locator('[data-mail-folder="sent"]').first.click()
                 open_row(page, "My own reply")

@@ -198,7 +198,7 @@ def test_cached_categories_without_a_learning_record_are_classified_once_more(tm
 
 
 def test_a_category_being_redone_stays_on_screen_until_the_model_answers(tmp_path):
-    # After a policy change the list must not turn into People (and lose its bundles) while the model works.
+    # After a policy change the list must not turn into Other mail (and lose its bundles) while the model works.
     paths, root, aid = _first_run(tmp_path)
     paths.config_file.write_text('[model]\nref = "rules"\n[policy]\nbulk_promotional_threshold = 0.4\n')
     release, asked = threading.Event(), threading.Event()

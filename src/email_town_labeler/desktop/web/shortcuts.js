@@ -11,6 +11,7 @@
   const MOD = MAC ? "⌘" : "Ctrl";
   let pendingGo = 0; // time of a "g" press: the next key picks a folder
   let pendingSelect = 0; // time of a "*" press: the next key picks what to select
+  let readerActive = false;
   const selector = () => window.EmailTownSelection;
 
   // [keys shown, description] per group; the help dialog is built from this table.
@@ -22,7 +23,7 @@
         ["k / ↑", "Previous (newer) message"],
         ["Esc", "Back to the list, close a menu or dialog"],
         [`/ or ${MOD} F`, "Search"],
-        [`${MOD} A`, "Select the open message's text"],
+        [`${MOD} A`, "Select filtered messages in the list or text in the reader"],
         ["g then i / s / a / t", "Inbox, Sent, Archive, Trash"],
       ],
     ],
@@ -170,8 +171,7 @@
     search?.select();
     return true;
   }
-  // ⌘A outside a text field selects the open message, as Apple Mail's reader does: only its text,
-  // never the folders, the list or the bundles. With no message open there is nothing to select.
+  // In the reader, select only the open message's body.
   function selectMessage() {
     const body = $("previewBody");
     if (!body || $("previewContent")?.hidden || !visible(body)) return true;
@@ -196,6 +196,19 @@
     if (bar) range.setStartAfter(bar);
     selection.addRange(range);
     return true;
+  }
+  function selectAll(target = document.activeElement) {
+    if (document.querySelector("dialog[open]") || typing(target)) return false;
+    if (readerActive && host()?.state.activeId) return selectMessage();
+    if (!selector()?.selectWhere("all")) return false;
+    host().uiLog?.("select-all", {
+      shown: host().filteredMessages().length,
+      selected: host().state.selected.size,
+    });
+    return true;
+  }
+  function trackReader(event) {
+    readerActive = Boolean(event.target.closest?.("#previewPane"));
   }
   function goFolder(key) {
     const folder = { i: "inbox", s: "sent", a: "archive", t: "trash" }[key];
@@ -263,8 +276,7 @@
         handled = compose(event.shiftKey ? "reply-all" : "reply");
       else if (lower === "f" && event.shiftKey) handled = compose("forward");
       else if (lower === "f" && !event.shiftKey) handled = focusSearch();
-      else if (lower === "a" && !event.shiftKey && !typing(event.target))
-        handled = selectMessage();
+      else if (lower === "a" && !event.shiftKey) handled = selectAll(event.target);
       if (handled) event.preventDefault();
       return; // ⌘C, ⌘V, ⌘Z and ⌘A in a field stay with the system
     }
@@ -322,6 +334,8 @@
   }
 
   document.addEventListener("keydown", onKey);
+  document.addEventListener("pointerdown", trackReader);
+  document.addEventListener("focusin", trackReader);
   $("shortcutsButton")?.addEventListener("click", showHelp);
-  window.EmailTownShortcuts = { HELP, showHelp };
+  window.EmailTownShortcuts = { HELP, showHelp, selectAll };
 })();

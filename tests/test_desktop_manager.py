@@ -564,16 +564,16 @@ def test_desktop_classifies_bulk_mail_by_its_own_headers(tmp_path):
     workbench.close()
 
 
-def test_the_none_of_these_class_is_shown_as_people(tmp_path):
-    # "Unclassified" read as a failure; what the model puts there is mail written by people.
+def test_the_none_of_these_class_is_shown_as_other_mail(tmp_path):
+    # The catch-all category describes the result without assuming who sent the message.
     workbench, _readers, _first, _ = _workbench(tmp_path)
     names = {c["id"]: c["name"] for c in workbench.snapshot()["categories"]}
-    assert names["unknown"] == "People" and "Unclassified" not in names.values()
+    assert names["unknown"] == "Other mail" and "Unclassified" not in names.values()
     workbench.close()
 
 
 def test_a_refused_sender_rule_changes_nothing(tmp_path):
-    # People and New sender are not decisions a rule can make: refusing the rule must not keep the category.
+    # Other mail and New sender are not decisions a rule can make: refusing the rule must not keep the category.
     workbench, readers, first, _second = _workbench(tmp_path)
     readers[first] = FakeReader([_from("n1", "a@example.test")])
     workbench._refresh()
