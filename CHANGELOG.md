@@ -12,6 +12,8 @@ contain breaking changes; they are called out.
 - **Trash all in an Inbox section.** Move the shown mail in Promotions or another bundleable section
   to Trash from its Inbox row or open section, with confirmation and Undo. Each action can move up to
   500 loaded messages and respects the current filters.
+- **Keep scrolling to load older mail.** Near the end of the message list, the desktop app reads another
+  batch of mail. The **Load more mail** button is still available, within the same per-account limit.
 
 - **The desktop app learns from the categories you choose.** A category you set on a message is now a
   correction the model learns from, on this device: once there are 30, at most once a day, a small personal head
