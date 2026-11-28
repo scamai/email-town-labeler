@@ -10,6 +10,8 @@ Run: uv run --no-project --with-editable '.[dev]' --with playwright python scrip
 - a search, another folder, or a chosen category lists messages one by one;
 - "Archive all" archives exactly the bundle's messages with the same 5 s Undo: Undo sends nothing, and
   after the window every one of them, and nothing else, is archived in the mailbox;
+- "Trash all" confirms the filtered count, supports cancellation and Undo, and moves only the section
+  mail to the mailbox's Trash;
 - no horizontal overflow at 390 px; light and dark captures to look at.
 WebKit (the macOS app's engine) and Chromium; synthetic data only.
 """
@@ -84,6 +86,22 @@ def rows_in_order(page):
     )
 
 
+def confirm_trash(page, button, words, *, accept):
+    messages = []
+
+    def handle(dialog):
+        messages.append(dialog.message)
+        if accept:
+            dialog.accept()
+        else:
+            dialog.dismiss()
+
+    page.once("dialog", handle)
+    button.click()
+    assert len(messages) == 1 and words in messages[0], messages
+    assert "Accounts: Fixture" in messages[0], messages
+
+
 def main() -> int:
     out = Path(tempfile.mkdtemp(prefix="email-town-bundles-ui-"))
     with sync_playwright() as playwright:
@@ -155,6 +173,16 @@ def main() -> int:
                     toggle = page.locator("#bundleToggle")
                     expect(page.locator("#bundleBarText")).to_have_text("Shown as one row in your Inbox.")
                     expect(toggle).to_have_text("Show one by one")
+                    page.locator("#unreadFilterButton").click()
+                    confirm_trash(
+                        page,
+                        page.locator("#sectionTrash"),
+                        "Move 2 loaded Newsletters messages to Trash?",
+                        accept=False,
+                    )
+                    expect(page.locator(".message-row")).to_have_count(2)
+                    assert not manager.outbox_jobs and not mailbox.writes
+                    page.locator("#unreadFilterButton").click()
                     page.screenshot(path=str(out / f"{engine}-{theme}-{width}-open-bundle.png"))
                     toggle.click()
                     expect(page.locator("#toast")).to_contain_text("Newsletters will show one by one")
@@ -174,6 +202,14 @@ def main() -> int:
                     assert "newsletters" in manager.prefs["bundled"]
                     page.locator("#filterChips button").first.click()
                     expect(page.locator(".bundle-row")).to_have_count(2)
+
+                    confirm_trash(
+                        page, news.locator(".bundle-trash"), "Move 3 loaded Newsletters messages", accept=True
+                    )
+                    expect(news).to_have_count(0)
+                    expect(page.locator("#toast")).to_contain_text("Moved to Trash 3 messages")
+                    page.locator("#toast button").click()
+                    expect(news).to_have_count(1)
 
                     # ─── Archive all, Undo: nothing reaches the mailbox ───
                     news.locator(".bundle-archive").click()
@@ -201,13 +237,22 @@ def main() -> int:
                 expect(page.locator(".message-row")).to_have_count(2)
                 page.locator('[data-mail-folder="archive"]').click()
                 expect(page.locator(".bundle-row")).to_have_count(0)  # bundles are an Inbox view only
+                page.locator('[data-mail-folder="inbox"]').click()
+                page.locator('.bundle-row[data-bundle="orders"] .bundle-senders').click()
+                confirm_trash(page, page.locator("#sectionTrash"), "Move 1 loaded Orders", accept=True)
+                expect(page.locator(".message-row")).to_have_count(0)
+                deadline = time.monotonic() + 8
+                while len(mailbox.writes) < 4 and time.monotonic() < deadline:
+                    page.wait_for_timeout(50)
+                assert mailbox.writes[-1] == ("o1", "trash"), mailbox.writes
+                assert next(record for record in mailbox.records if record["id"] == "o1")["folder"] == "trash"
             finally:
                 browser.close()
                 server.shutdown()
                 server.server_close()
                 manager.close()
     print(
-        f"bundles UI passed: grouping, order, open, unbundle/rebundle, search/folder, Archive all + Undo. Captures: {out}"
+        f"bundles UI passed: grouping, filters, Archive all, Trash all, cancellation and Undo. Captures: {out}"
     )
     return 0
 

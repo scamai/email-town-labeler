@@ -563,7 +563,7 @@
   }
   // Bulk actions go to the outbox: the messages leave the list (or take their new flag) at once, the
   // provider writes run in the background one action after another, and only failures interrupt.
-  async function mailAction(action, chosen = selectedIds(), via = "toolbar") {
+  async function mailAction(action, chosen = selectedIds(), via = "toolbar", section = "") {
     host.uiLog?.("mail-action", {
       action,
       via,
@@ -589,7 +589,7 @@
     if (
       action === "trash" &&
       !confirm(
-        `Move ${chosen.length} selected messages to Trash?\nAccounts: ${names.join(", ")}\nThis changes the original mailboxes and syncs to your other mail apps.`,
+        `Move ${chosen.length} ${section ? `loaded ${section} messages` : "selected messages"} to Trash?\nAccounts: ${names.join(", ")}\nThis changes the original mailboxes and syncs to your other mail apps.`,
       )
     )
       return;
@@ -1033,13 +1033,11 @@
     document.title = unread ? `${folder} (${unread}) · Email Town` : `${folder} · Email Town`;
   }
   host.render = render;
-  // For the Inbox bundles' "Archive all" (app.js): the same outbox, Undo toast and checks as the toolbar.
-  host.mailAction = mailAction;
   host.mailAllowed = allowed;
   // A send, or a bulk action still being handed to the outbox (a few ms): the next key action waits.
   host.mailBusy = () => local.busy || Boolean(local.posting);
-  // the buttons' path, permissions and confirm
-  host.mailAction = (action, ids, via = "key") => mailAction(action, ids, via);
+  // Shortcuts and section actions use the toolbar's permissions, confirmation and outbox.
+  host.mailAction = (action, ids, via = "key", section) => mailAction(action, ids, via, section);
   window.EmailTownMail = { render };
   render();
 })();
