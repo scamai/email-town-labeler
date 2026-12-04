@@ -5,36 +5,59 @@
   <img alt="email-town-labeler: your Gmail, sorted by an AI that runs on your own computer" src="docs/assets/banner-light.svg" width="880">
 </picture>
 
-**Colored, sorted Gmail — like Town's Auto Inbox — with a separate local workbench for explicit mail actions.**<br>
-Free and open source. The AI model runs on your own computer.
+**Give new Gmail messages colored labels using a model on your computer.**
 
-[![CI](https://github.com/scamai/email-town-labeler/actions/workflows/ci.yml/badge.svg)](https://github.com/scamai/email-town-labeler/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![macOS · Linux · Windows · Docker](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20Docker-555.svg)
-
-[**Get started**](#get-started-in-5-minutes) · [How it works](#how-it-works) · [Privacy](#what-it-can-see-and-what-it-will-never-do) · [FAQ](#faq) · [Docs](#documentation)
-
-<br>
-
-<a href="https://github.com/scamai/email-town-labeler/releases/latest"><img src="docs/assets/download-mac.svg" alt="Download Email Town for Mac" width="232" height="52"></a><br>
-<sub>The Email Town mail workbench app · macOS 14+ · Apple Silicon · signed and notarized by Apple<br>
-Also for <a href="https://github.com/scamai/email-town-labeler/releases/latest">Windows and Linux</a> (preview, not signed yet) · <a href="docs/desktop-workbench.en.md#download-the-app">install notes</a></sub>
+[**See four fictional emails ↓**](#try-four-fictional-emails) · [Preview labels in your Gmail](#preview-labels-in-your-gmail) · [Download the desktop app](https://github.com/scamai/email-town-labeler/releases/latest)
 
 </div>
 
-<br>
+## Try four fictional emails
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/inbox-dark.svg">
-  <img alt="A Gmail inbox where every new email has one colored label: action needed, travel, newsletters, promotional, orders, updates, new sender" src="docs/assets/inbox-light.svg" width="880">
-</picture>
+The built-in rules classifier produced these results from four made-up subjects offline.
 
-<p align="center"><sub>Illustration with made-up emails, shown with the default label prefix <code>e/</code>.</sub></p>
+| Fictional subject | Classifier result |
+|---|---|
+| Please review the design draft | <img src="docs/assets/chip-action-needed.svg" alt="action needed" height="21"> |
+| Your order has shipped | <img src="docs/assets/chip-orders.svg" alt="orders" height="21"> |
+| Your flight itinerary | <img src="docs/assets/chip-travel.svg" alt="travel" height="21"> |
+| Lunch on Thursday? | Unclassified |
 
-<p align="center">
-  <b>87%</b> agreement with Town's labels on held-out mail&nbsp;&nbsp;·&nbsp;&nbsp;<b>~0.25 s</b> per email on a normal CPU&nbsp;&nbsp;·&nbsp;&nbsp;<b>$0</b>, no subscription, no account
-</p>
+<details>
+<summary>Run the four examples locally</summary>
+
+With Git and a Python 3.10+ virtual environment, download and install the rules-only package:
+
+```bash
+python -m pip install "email-town-labeler @ git+https://github.com/scamai/email-town-labeler@v0.1.7"
+```
+
+Run the following in Python after installation. It uses the subjects above and prints one class for each, entirely offline.
+
+```python
+from email_town_labeler.models.backends.rules import RulesClassifier
+
+subjects = [
+    "Please review the design draft",
+    "Your order has shipped",
+    "Your flight itinerary",
+    "Lunch on Thursday?",
+]
+records = [
+    {"id": str(index), "headers": {"subject": subject, "from": "demo@example.com"}}
+    for index, subject in enumerate(subjects)
+]
+for prediction in RulesClassifier().predict(records):
+    print(prediction.cls)
+```
+
+</details>
+
+- **Auto-label new mail in Gmail.** [Connect your Gmail](#preview-labels-in-your-gmail) to see the proposed labels on your five newest emails before enabling the service.
+- **Read, draft, or organize mail yourself.** [Open the separate desktop workbench](docs/desktop-workbench.en.md#download-the-app) for actions you choose.
+
+The default model's benchmark found **87.3% agreement** with existing labels across seven
+classes on 2,101 held-out emails from one English-language inbox.
+[See how it was evaluated and timed](#the-default-town-modernbert).
 
 ## Why people use it
 
@@ -60,6 +83,12 @@ Also for <a href="https://github.com/scamai/email-town-labeler/releases/latest">
 | Price | Subscription | **Free** |
 
 ## What it does to an email
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/inbox-dark.svg">
+  <img alt="Illustration of fictional messages in Gmail with colored labels" src="docs/assets/inbox-light.svg" width="880">
+</picture>
+
 
 | A new email like… | gets | because |
 |---|---|---|
@@ -114,16 +143,14 @@ Its local drafts store message bodies and attachments; trash and send actions af
 **How to undo classification:** `email-town-labeler undo` removes every label it ever added, and
 <https://myaccount.google.com/permissions> revokes its access. Full threat model: [docs/privacy.md](docs/privacy.md).
 
-## Get started in 5 minutes
+<a name="get-started-in-5-minutes"></a>
 
-You need Python 3.10+ (macOS, Linux or Windows) and a Gmail or Google Workspace account.
+## Preview labels in your Gmail
 
-> [!TIP]
-> **Want the mail workbench in its own window, without Python?** [Download the Email Town app](https://github.com/scamai/email-town-labeler/releases/latest):
-> on a Mac open the `.dmg` and drag Email Town to Applications (signed and notarized, it opens without a
-> warning); on Windows or Linux unzip and double-click (preview, not signed yet: one extra click on first
-> open, see [install notes](docs/desktop-workbench.en.md#download-the-app)). The app is the
-> [desktop workbench](docs/desktop-workbench.en.md); the steps below install the Gmail labeling service.
+This setup previews the labels on your five newest messages. You need Python 3.10+
+(macOS, Linux or Windows), a Gmail or Google Workspace account, and a Google sign-in client.
+Use the [desktop workbench download](docs/desktop-workbench.en.md#download-the-app) if
+you want the separate app for reading, drafting, and organizing mail.
 
 **1. Install**
 
