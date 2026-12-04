@@ -7,7 +7,7 @@
 
 **Give new Gmail messages colored labels using a model on your computer.**
 
-[**See four fictional emails ↓**](#try-four-fictional-emails) · [Preview labels in your Gmail](#preview-labels-in-your-gmail)
+[**See four fictional emails ↓**](#try-four-fictional-emails) · [Preview labels in your Gmail](#preview-labels-in-your-gmail) · [Download the desktop app](https://github.com/scamai/email-town-labeler/releases/latest)
 
 </div>
 
@@ -25,13 +25,13 @@ The built-in rules classifier produced these results from four made-up subjects 
 <details>
 <summary>Run the four examples locally</summary>
 
-In a Python 3.10+ virtual environment, install the rules-only package:
+With Git and a Python 3.10+ virtual environment, download and install the rules-only package:
 
 ```bash
 python -m pip install "email-town-labeler @ git+https://github.com/scamai/email-town-labeler@v0.1.7"
 ```
 
-Run the following in Python. It uses the subjects above and prints one class for each.
+Run the following in Python after installation. It uses the subjects above and prints one class for each, entirely offline.
 
 ```python
 from email_town_labeler.models.backends.rules import RulesClassifier
