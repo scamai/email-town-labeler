@@ -7,6 +7,10 @@ contain breaking changes; they are called out.
 
 ## [Unreleased]
 
+### Docs
+
+- Show four offline sample classifications and give Gmail auto-labeling and the desktop workbench separate starting points in the README.
+
 ## [0.1.7] - 2026-11-28
 
 ### Added
