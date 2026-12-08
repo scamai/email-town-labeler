@@ -8,6 +8,8 @@ import json
 import secrets
 import sqlite3
 import threading
+import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -27,13 +29,17 @@ def message_key(account_id: str, provider_id: str) -> str:
 
 
 class LocalState:
-    def __init__(self, path: Path):
-        self.path, self.lock = path, threading.RLock()
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time):
+        self.path, self.lock, self.clock = path, threading.RLock(), clock
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS workflow (id TEXT PRIMARY KEY, done INTEGER NOT NULL DEFAULT 0, category TEXT, revision INTEGER NOT NULL DEFAULT 0)"
             )
+            # When the category was chosen (seconds; NULL for choices made before this column existed):
+            # learning counts recent choices more, since what a category means to you drifts.
+            if "category_ts" not in {r["name"] for r in db.execute("PRAGMA table_info(workflow)")}:
+                db.execute("ALTER TABLE workflow ADD COLUMN category_ts REAL")
             db.execute("CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             # Sender rules: a keyed hash of the address (never the address) -> the category for its mail.
             db.execute(
@@ -70,14 +76,15 @@ class LocalState:
         if action == "category" and category not in LABEL_CLASSES:
             raise ValueError("Unknown category")
         with self.lock, self._connect() as db:
-            before = []
+            before, now = [], self.clock()
             for key in dict.fromkeys(keys):
                 db.execute("INSERT OR IGNORE INTO workflow(id) VALUES (?)", (key,))
                 old = dict(db.execute("SELECT * FROM workflow WHERE id=?", (key,)).fetchone())
                 before.append(old)
                 if action == "category":
                     db.execute(
-                        "UPDATE workflow SET category=?,revision=revision+1 WHERE id=?", (category, key)
+                        "UPDATE workflow SET category=?,category_ts=?,revision=revision+1 WHERE id=?",
+                        (category, now, key),
                     )
                 else:
                     db.execute(
@@ -98,8 +105,8 @@ class LocalState:
                     )
             for old in before:
                 db.execute(
-                    "UPDATE workflow SET done=?,category=?,revision=revision+1 WHERE id=?",
-                    (old["done"], old["category"], old["id"]),
+                    "UPDATE workflow SET done=?,category=?,category_ts=?,revision=revision+1 WHERE id=?",
+                    (old["done"], old["category"], old.get("category_ts"), old["id"]),
                 )
 
     # ─── Preferences: per-device choices that are not about any one message ───

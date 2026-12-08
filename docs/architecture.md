@@ -102,8 +102,9 @@ stored, only ids and class names.
 Each decision also keeps the model's scores (log-probabilities) and eight yes/no features, so
 `learn.py` can train without the model or the mail: it turns corrections, removals, teacher
 labels and long-kept labels into weighted examples, fits a small logistic-regression head on
-`[scores, features]` anchored to the identity, activates it only if it beats the model on 5-fold
-held-out predictions, and re-tunes the policy thresholds. The result is `personal.json`; the
+`[scores, features]` anchored to the identity, weighting each signal by how recently it was given,
+activates it only if it beats the model forward in time (each later block of signals predicted from
+the earlier ones), and re-tunes the policy thresholds. The result is `personal.json`; the
 engine applies it between `model.predict` and `policy.decide` and reloads it when it changes.
 `run_forever` runs learning on schedule (`[learn] auto`). `personalize` (head-based models only)
 instead re-fetches corrected messages from Gmail to refit the model's own head.

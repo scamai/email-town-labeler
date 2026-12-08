@@ -226,11 +226,15 @@ without: "not predicted"; none for new_sender), teacher (teacher row with a clas
 gives no signal), teacher_none (no teacher row, older than teacher_wait_days, decided before the
 newest teacher-labeled decision, outside recorded history gaps: `unknown`), confirm (applied, not
 dry-run, current == cls, older than confirm_days). teacher_none and confirm also need the decision
-to be within teacher_wait_days of the message's arrival (decisions.mail_ts, schema v5) when it is known. new_sender maps to unknown. A head is fit with
-≥ min_examples strong signals (correction, removal, teacher) and active only if 5-fold
-out-of-fold it has lower weighted log-loss, strong-signal accuracy ≥ the model's, kept-label
-accuracy ≥ the model's − 0.02, and action-needed recall at its re-tuned threshold ≥
-min(model's, action_recall_target). `tune_policy` never touches keys set in config.toml; moves
+to be within teacher_wait_days of the message's arrival (decisions.mail_ts, schema v5) when it is known. new_sender maps to unknown. Each signal
+is dated when given (feedback.ts, teacher.ts, workflow.category_ts on the desktop; the decision's ts
+for teacher_none and confirm; never after now) and its weight is kind weight × 2^(−age /
+half_life_days) (`recency`; half_life_days 0 = 1). A head is fit with ≥ min_examples strong signals
+(correction, removal, teacher) and active only if, forward in time (`time_blocks`: BLOCKS = 6
+blocks oldest first with equal strong-signal counts; `forward`: block k predicted by a head fit on
+blocks < k with weights as of block k's start), it has lower weighted log-loss, strong-signal
+accuracy ≥ the model's, kept-label accuracy ≥ the model's − 0.02, and action-needed recall at its
+re-tuned threshold ≥ min(model's, action_recall_target); the rates are recency-weighted. `tune_policy` never touches keys set in config.toml; moves
 toward safety are immediate, the others need more (and unbiased) evidence and are rate-limited.
 `personal.json` (`Paths.learned`) holds weights, thresholds, counts and metrics; no ids, no content.
 

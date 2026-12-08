@@ -2,13 +2,15 @@
 
 Every model decision keeps the model's own scores over the classes and learn.FEATURES (numbers only, never
 mail content) in learning.sqlite, keyed by the message's opaque key. A category you choose for a message
-(workflow.sqlite) is a correction of that decision; a model category left alone for `confirm_days` is a weak
-confirmation. Sender rules are not used: one rule would turn a single sender's mail into dozens of examples.
+(workflow.sqlite) is a correction of that decision, dated when you chose it; a model category left alone for
+`confirm_days` is a weak confirmation. Sender rules are not used: one rule would turn a single sender's mail
+into dozens of examples.
 
-When enough corrections have arrived, learn.py fits a small personal head on top of the model and keeps it
-only if it beats the unchanged model on held-out messages; it also re-tunes the action and promotional
-thresholds. The result, personal.json, is applied to new decisions and, from the stored scores, to the mail
-already listed, without running the model again. Both files are derived from your mail: keep them private.
+When enough corrections have arrived, learn.py fits a small personal head on top of the model, recent choices
+counting more, and keeps it only if, fit on earlier choices, it predicts later ones better than the unchanged
+model; it also re-tunes the action and promotional thresholds. The result, personal.json, is applied to new
+decisions and, from the stored scores, to the mail already listed, without running the model again. Both
+files are derived from your mail: keep them private.
 """
 
 from __future__ import annotations
@@ -49,9 +51,16 @@ class Signals:
         rows = self.store.learning_rows(model_id, since_ts=since_ts, limit=limit)
         chosen = self.workflow.read([r["msg_id"] for r in rows])
         for r in rows:
-            category = chosen.get(r["msg_id"], {}).get("category")
+            saved = chosen.get(r["msg_id"], {})
+            category = saved.get("category")
             if category:  # read now, so Undo or choosing again is what counts, never a stale record
-                r.update(fb=1, fb_predicted=r["cls"], fb_corrected=category, current=category)
+                r.update(
+                    fb=1,
+                    fb_predicted=r["cls"],
+                    fb_corrected=category,
+                    fb_ts=saved.get("category_ts"),  # when you chose it (None before it was kept)
+                    current=category,
+                )
         return rows
 
 

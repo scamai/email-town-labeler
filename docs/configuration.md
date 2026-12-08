@@ -84,6 +84,7 @@ teacher_none_weight = 0.5      # Town running but left it unlabeled for teacher_
 teacher_wait_days = 3.0
 confirm_weight = 0.2           # our label kept for confirm_days: weak "that class" (0 = off)
 confirm_days = 7.0
+half_life_days = 90.0          # a signal counts half after this many days, a quarter after twice (0 = never fades; 0 .. 3650)
 tune_policy = true             # re-tune action/promotional thresholds from the same signals
 action_recall_target = 0.9     # keep action needed recall at least this
 promo_important_max_rate = 0.01  # of mail labeled promotional, at most this may be important
@@ -280,10 +281,13 @@ decision time; no key here makes anything leave your machine.
 - **`auto`**: `run` (the service) checks hourly and learns when `interval_hours` have passed and
   there are `min_new_signals` new signals. `false`: only when you run `email-town-labeler learn`.
 - **`min_examples`**, **`prior_strength`**: how much evidence the personal head needs before it is
-  fit, and how strongly it is pulled toward the unchanged model. A fitted head is only used if it
-  beats the model on held-out signals.
+  fit, and how strongly it is pulled toward the unchanged model. A fitted head is only used if,
+  fit on your earlier signals, it predicts your later ones better than the model.
 - **`*_weight`**: how much each kind of signal counts. `0` turns a kind off. `confirm_weight`
   (kept labels) is low on purpose: a kept label may just be unread.
+- **`half_life_days`** (90): what a label means drifts, so a signal counts half after this many
+  days from when you gave it, a quarter after twice as long. Raise it if your use of the labels
+  rarely changes and you correct little; `0` makes every signal count the same forever.
 - **`teacher`**: `auto` uses Town's labels as ground truth when at least three of its label
   names exist in your account; `on` with any; `off` never. Their names come from
   `[teacher_labels]` (defaults: `action needed`, `newsletters`, `promotional`, `orders`,

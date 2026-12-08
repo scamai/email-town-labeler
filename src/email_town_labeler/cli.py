@@ -974,7 +974,7 @@ def _learning_rows(li: dict) -> list[tuple[str, str]]:
     if li["head_active"]:
         h = li["heldout"] or {}
         head = f"{li['head']} active; held-out accuracy {_fmt_pct(h.get('head_acc'))} vs model {_fmt_pct(h.get('base_acc'))}"
-        head += f" on {h.get('n')} signals"
+        head += f" on {h.get('n')} later signals (fit on earlier ones)"
     else:
         head = (
             f"none ({li['reason']})" if li["reason"] else "none (`email-town-labeler learn` has not run yet)"
@@ -1028,7 +1028,8 @@ def cmd_learn(ctx: Ctx) -> int:
         hh, hb = art.metrics["heldout_head"], art.metrics["heldout_base"]
         ctx.out(
             f"{OK} personal head {art.active_head.id}: held-out accuracy {_fmt_pct(hh['acc_strong'])} "
-            f"(model {_fmt_pct(hb['acc_strong'])}), log-loss {hh['log_loss']:.3f} (model {hb['log_loss']:.3f})"
+            f"(model {_fmt_pct(hb['acc_strong'])}), log-loss {hh['log_loss']:.3f} (model {hb['log_loss']:.3f}) "
+            f"on {hh['n']} later signals, each predicted from earlier ones"
         )
     else:
         ctx.out(f"{SKIP} no personal head: {art.reason}")
@@ -1045,7 +1046,7 @@ def cmd_learn(ctx: Ctx) -> int:
 
 
 def _learn_export(ctx: Ctx, store: Any) -> int:
-    """JSON lines of (message id, class or not-class, kind, weight, scores, features): no mail content."""
+    """JSON lines of (message id, class or not-class, kind, weight, recency, when, scores, features): no mail content."""
     from . import learn
     from .taxonomy import CLASSES
 
@@ -1063,7 +1064,9 @@ def _learn_export(ctx: Ctx, store: Any) -> int:
                 "label": CLASSES[ex.y[i]] if ex.y[i] >= 0 else None,
                 "not_label": CLASSES[ex.neg[i]] if ex.neg[i] >= 0 else None,
                 "kind": ex.kind[i],
-                "weight": float(ex.w[i]),
+                "weight": float(ex.w[i]),  # kind weight x recency
+                "recency": round(float(ex.r[i]), 5),  # 1 = given now; halves every [learn] half_life_days
+                "signal_ts": float(ex.t[i]),  # when the signal was given
                 "scores": [round(float(v), 5) for v in ex.X[i, : learn.K]],
                 "features": dict(zip(learn.FEATURES, (int(v) for v in ex.X[i, learn.K :]))),
                 "model": mid,
@@ -1078,6 +1081,7 @@ def _learn_export(ctx: Ctx, store: Any) -> int:
 
 
 def cmd_personalize(ctx: Ctx) -> int:
+    from . import learn
     from . import personalize as pz
     from .models import registry
 
@@ -1098,13 +1102,16 @@ def cmd_personalize(ctx: Ctx) -> int:
     client = make_client(p)
     by_id = {r["id"]: r for r in client.get_records([f["msg_id"] for f in fb])}  # in memory only
     # new_sender is a rule on top of `unknown`, not a model class: for the model it means unknown
+    kept = [f for f in fb if f["msg_id"] in by_id]
     examples = [
-        (by_id[f["msg_id"]], UNKNOWN if f["corrected"] == NEW_SENDER else f["corrected"])
-        for f in fb
-        if f["msg_id"] in by_id
+        (by_id[f["msg_id"]], UNKNOWN if f["corrected"] == NEW_SENDER else f["corrected"]) for f in kept
     ]
+    # recent corrections count more, as in `learn`: what a label means to you drifts ([learn] half_life_days)
+    weights = learn.recency([time.time() - float(f["ts"]) for f in kept], cfg.learn_half_life_days).tolist()
     ctx.out(f"refitting {man.id} on {len(examples)} corrections ({len(fb) - len(examples)} messages gone)...")
-    new = pz.personalize(man.path, examples, p.models_dir, strength=ctx.args.strength, device=cfg.device)
+    new = pz.personalize(
+        man.path, examples, p.models_dir, strength=ctx.args.strength, device=cfg.device, weights=weights
+    )
     cfg.model_ref = new.name
     save_config(cfg, p.config_file)
     m = new.metrics.get("personalized", {})

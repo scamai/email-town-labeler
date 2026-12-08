@@ -97,3 +97,44 @@ def test_rejects_bad_input(tmp_path, base):
     ModelManifest(name="r", version="1", backend="rules").save(d)
     with pytest.raises(ValueError, match="cannot personalise"):
         personalize(d, corrections(1), tmp_path)
+
+
+def test_fit_head_sample_weights():
+    rng = np.random.default_rng(1)
+    X = rng.standard_normal((6, 5))
+    W0, b0 = rng.standard_normal((3, 5)), np.zeros(3)
+    y = np.array([0, 0, 0, 1, 1, 2])
+    plain = fit_head(X, y, W0, b0, lam=1.0)
+    assert np.allclose(fit_head(X, y, W0, b0, lam=1.0, sample_weight=np.ones(6))[0], plain[0])
+    # weight 0 is the same as leaving the example out
+    dropped = fit_head(X[:5], y[:5], W0, b0, lam=1.0)
+    zero = fit_head(X, y, W0, b0, lam=1.0, sample_weight=np.array([1, 1, 1, 1, 1, 0.0]))
+    assert np.allclose(zero[0], dropped[0], atol=1e-5) and np.allclose(zero[1], dropped[1], atol=1e-5)
+    # first-order optimality with weights
+    s = np.array([0.2, 1, 3, 1, 0.5, 2])
+    W, b = fit_head(X, y, W0, b0, lam=0.5, sample_weight=s)
+    Z = X @ W.T + b
+    P = np.exp(Z - Z.max(1, keepdims=True))
+    P /= P.sum(1, keepdims=True)
+    g = ((P - np.eye(3)[y]) * s[:, None]).T @ X + 0.5 * (W - W0)
+    assert np.abs(g).max() < 1e-4
+    for bad in (np.ones(5), np.array([1, 1, 1, 1, 1, -1.0]), np.array([1, 1, 1, 1, 1, np.nan])):
+        with pytest.raises(ValueError, match="sample_weight"):
+            fit_head(X, y, W0, b0, lam=1.0, sample_weight=bad)
+
+
+def test_personalize_weights_recent_corrections(tmp_path, base):
+    emb = HashEmbedder(16)
+    old_travel, new_orders = corrections(4, "travel"), corrections(4, "orders")
+    ex = old_travel + new_orders
+    # the same corrections; once counted alike, once with the travel ones faded to 5%
+    alike = personalize(base, ex, tmp_path / "a", embedder=emb)
+    faded = personalize(base, ex, tmp_path / "b", embedder=emb, weights=[0.05] * 4 + [1.0] * 4)
+    assert faded.metrics["personalized"]["weight_sum"] == pytest.approx(4.2)
+    assert alike.metrics["personalized"]["weight_sum"] == 8
+    probe = [r for r, _ in ex]
+    pa = registry.load_model(str(alike.path), models_dir=tmp_path, embedder=emb).predict(probe)
+    pf = registry.load_model(str(faded.path), models_dir=tmp_path, embedder=emb).predict(probe)
+    assert sum(p.probs["orders"] for p in pf) > sum(p.probs["orders"] for p in pa)
+    with pytest.raises(ValueError, match="one weight per example"):
+        personalize(base, ex, tmp_path / "c", embedder=emb, weights=[1.0])

@@ -301,11 +301,12 @@ class Store:
         """The newest decisions by `model_id` that kept scores, joined with any feedback and teacher label.
 
         Keys: msg_id, cls, applied, current, dry_run, ts, mail_ts, scores, feats, fb (0/1), fb_predicted,
-        fb_corrected, t (0/1), t_cls. Ids, classes and numbers only."""
+        fb_corrected, fb_ts (when the correction was seen), t (0/1), t_cls, t_ts (when the teacher label was
+        seen). Ids, classes and numbers only."""
         q = (
             "SELECT d.msg_id, d.cls, d.applied, d.current, d.dry_run, d.ts, d.mail_ts, d.scores, d.feats,"
             " f.msg_id IS NOT NULL AS fb, f.predicted AS fb_predicted, f.corrected AS fb_corrected,"
-            " t.msg_id IS NOT NULL AS t, t.cls AS t_cls"
+            " f.ts AS fb_ts, t.msg_id IS NOT NULL AS t, t.cls AS t_cls, t.ts AS t_ts"
             " FROM decisions d LEFT JOIN feedback f ON f.msg_id = d.msg_id"
             " LEFT JOIN teacher t ON t.msg_id = d.msg_id"
             " WHERE d.model_id = ? AND d.scores IS NOT NULL AND d.feats IS NOT NULL AND d.ts >= ?"

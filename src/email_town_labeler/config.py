@@ -137,6 +137,7 @@ _LAYOUT: list[tuple[str, str, str]] = [
     ("learn", "teacher_wait_days", "learn_teacher_wait_days"),
     ("learn", "confirm_weight", "learn_confirm_weight"),
     ("learn", "confirm_days", "learn_confirm_days"),
+    ("learn", "half_life_days", "learn_half_life_days"),
     ("learn", "tune_policy", "learn_tune_policy"),
     ("learn", "action_recall_target", "learn_action_recall_target"),
     ("learn", "promo_important_max_rate", "learn_promo_important_max_rate"),
@@ -183,6 +184,9 @@ class Config:
     learn_teacher_wait_days: float = 3.0
     learn_confirm_weight: float = 0.2  # our label kept untouched for confirm_days: weak positive (0 = off)
     learn_confirm_days: float = 7.0
+    learn_half_life_days: float = (
+        90.0  # a signal counts half after this many days, a quarter after twice (0 = never fades)
+    )
     learn_tune_policy: bool = True  # re-tune action/promotional thresholds from the same signals
     learn_action_recall_target: float = 0.9  # keep action needed recall at least this
     learn_promo_important_max_rate: float = 0.01  # of mail labeled promotional, at most this is important
@@ -345,6 +349,7 @@ class Config:
             ("learn_teacher_wait_days", "teacher_wait_days", 0, 365),
             ("learn_confirm_weight", "confirm_weight", 0, 100),
             ("learn_confirm_days", "confirm_days", 0, 365),
+            ("learn_half_life_days", "half_life_days", 0, 3650),
             ("learn_promo_important_max_rate", "promo_important_max_rate", 0, 1),
             ("learn_max_examples", "max_examples", 100, 1_000_000),
         ]
@@ -424,6 +429,7 @@ _EXPECT = {
     "learn_teacher_wait_days": float,
     "learn_confirm_weight": float,
     "learn_confirm_days": float,
+    "learn_half_life_days": float,
     "learn_tune_policy": bool,
     "learn_action_recall_target": float,
     "learn_promo_important_max_rate": float,
