@@ -1,6 +1,7 @@
 """The categories you choose in the desktop workbench teach a personal head (desktop/learning.py)."""
 
 import os
+import time
 from pathlib import Path
 
 from email_town_labeler import learn
@@ -151,3 +152,22 @@ def test_undo_takes_the_correction_back_and_only_numbers_are_stored(tmp_path):
         assert private.encode() not in stored
     if os.name != "nt":  # Windows has no POSIX modes: the file's privacy there is the user profile's ACL
         assert (tmp_path / "wb" / DB_NAME).stat().st_mode & 0o077 == 0
+
+
+def test_a_category_counts_from_when_you_chose_it(tmp_path):
+    """Learning dates your category by when you chose it, not when the message was first classified: a
+    choice made today on mail listed a year ago counts in full."""
+    workbench, aid = _workbench(tmp_path, ASKS[:2])
+    learner = workbench.learner
+    old, fresh = message_key(aid, ASKS[0]), message_key(aid, ASKS[1])
+    year_ago = time.time() - 365 * learn.DAY
+    learner.store._db.execute("UPDATE decisions SET ts = ?", (year_ago,))
+    workbench.action({"ids": [old], "action": "category", "category": "action_needed"})
+    rows = {r["msg_id"]: r for r in learner.signals.learning_rows(learner.model_id)}
+    assert rows[old]["fb_ts"] is not None and abs(rows[old]["fb_ts"] - time.time()) < 60
+    assert rows[fresh]["fb"] is None or not rows[fresh]["fb"]
+    ex = learn.collect(learner.signals, learner.model_id, learner.cfg)
+    r = dict(zip(ex.ids, ex.r))
+    assert r[old] > 0.99  # chosen just now, not a year old
+    assert r[fresh] < 0.1  # kept for a year: it has faded (confirm dated by the decision)
+    workbench.close()

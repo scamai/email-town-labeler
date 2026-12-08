@@ -880,7 +880,19 @@ def test_learn_status_reset_and_export(app, monkeypatch, tmp_path):
     rc, out = app.call("learn", "--export", str(f))
     rows = [json.loads(x) for x in f.read_text().splitlines()]
     assert rc == 0 and len(rows) == 40 and {r["kind"] for r in rows} == {"teacher"}
-    assert set(rows[0]) == {"msg_id", "label", "not_label", "kind", "weight", "scores", "features", "model"}
+    assert set(rows[0]) == {
+        "msg_id",
+        "label",
+        "not_label",
+        "kind",
+        "weight",
+        "recency",
+        "signal_ts",
+        "scores",
+        "features",
+        "model",
+    }
+    assert all(0 < r["recency"] <= 1 and r["weight"] <= 1 for r in rows)
     assert "made-up" not in f.read_text()
     # the escape hatch
     rc, out = app.call("personalize", "--reset")
@@ -895,6 +907,39 @@ def test_personalize_without_a_head_runs_learn(app, monkeypatch):
     rc, out = app.call("personalize")  # model.ref = rules: no trainable head
     assert rc == 0 and "learning on its stored scores instead" in out and "saved personal.json" in out
     assert load_config(app.paths.config_file).model_ref == "rules"  # unchanged
+
+
+def test_personalize_counts_recent_corrections_more(app, monkeypatch):
+    """`personalize` on a model with a head passes each correction's recency ([learn] half_life_days)."""
+    import time
+
+    from email_town_labeler import personalize as pz
+    from email_town_labeler.models import registry
+    from email_town_labeler.models.base import ModelManifest
+    from email_town_labeler.state import Store
+
+    ids = _town_day(app, monkeypatch)
+    store = Store(app.paths.state_db)
+    for i, age_days in ((0, 0.0), (1, 90.0), (2, 180.0)):
+        store.record_feedback(ids[i], "promotional", "orders")
+        store._db.execute(
+            "UPDATE feedback SET ts = ? WHERE msg_id = ?", (time.time() - age_days * 86_400, ids[i])
+        )
+    store.close()
+    man = ModelManifest("headed", "1", "embedding_probe")
+    man.path = app.paths.models_dir / "headed"
+    monkeypatch.setattr(registry, "resolve", lambda *a, **k: man)
+    seen = {}
+
+    def fake(path, examples, out_dir, **kw):
+        seen["n"], seen["weights"] = len(examples), kw["weights"]
+        return ModelManifest("headed-personal", "2", "embedding_probe")
+
+    monkeypatch.setattr(pz, "personalize", fake)
+    rc, out = app.call("personalize", "--min-examples", "1")
+    assert rc == 0, out
+    w = sorted(seen["weights"], reverse=True)
+    assert seen["n"] == len(w) and w[:3] == pytest.approx([1.0, 0.5, 0.25], abs=1e-3)
 
 
 def test_status_policy_shows_learned_thresholds(app, monkeypatch):

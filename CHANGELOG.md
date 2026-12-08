@@ -7,6 +7,20 @@ contain breaking changes; they are called out.
 
 ## [Unreleased]
 
+### Changed
+
+- **Learning follows what a label means to you now, not what it meant once.** What counts as newsletters or
+  action needed differs between people and drifts over time, so each signal's weight is halved every
+  `[learn] half_life_days` (default 90; `0` keeps the old behaviour), counted from when you gave it: a
+  correction from when you made it, a desktop category from when you chose it (`workflow.sqlite` now keeps that
+  time). With no recent signals the head drifts back toward the model. `personalize` weights corrections the
+  same way.
+- **A personal head is checked forward in time.** It used to be scored on 5 random folds, which mix past and
+  future and can pass a head that only fits a habit you dropped. Now the signals are cut into 6 blocks by time
+  and each later block is predicted by a head fit only on the earlier ones; the head is used only if those
+  predictions beat the model. `status` and `learn` say the score is on later signals. `learn --export` adds
+  each signal's `recency` and `signal_ts`.
+
 ### Docs
 
 - Show four offline sample classifications and give Gmail auto-labeling and the desktop workbench separate starting points in the README.

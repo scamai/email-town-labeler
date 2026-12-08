@@ -416,6 +416,13 @@ Updates, Forums), calendar invite. No text. Learning later combines those number
 | teacher-unlabeled | Town was running (it labeled later mail) but left this message unlabeled for `teacher_wait_days` (3) | `unknown` | `teacher_none_weight` 0.5 |
 | kept label | our label stayed untouched for `confirm_days` (7) | that class (weak) | `confirm_weight` 0.2 |
 
+**Recent signals count more.** What a label means differs from person to person and drifts over time:
+mail you filed as newsletters last spring you may call promotional now. So each signal's weight is
+halved every `half_life_days` (90; `0` = never), counted from when you gave it: the correction or
+removal for those, Town's label for teacher signals, the decision for teacher-unlabeled and kept
+labels. In the desktop workbench, a category is dated when you chose it. With no recent signals the
+head drifts back toward the unchanged model instead of keeping an old habit.
+
 One signal per message; earlier rows win (your correction beats Town's label). Reading,
 archiving, starring or deleting mail is never used as a label. Kept labels only count when no
 teacher is in use for that message. Teacher-unlabeled and kept-label signals also need the message
@@ -440,15 +447,19 @@ is right, so a handful of signals only nudges it while many consistent ones (say
 your bulk "promotional" mail newsletters) change it.
 
 A head is fit once there are at least `min_examples` (30) strong signals (corrections,
-removals, teacher labels), and **activated only if it beats the unchanged model** on 5-fold
-out-of-fold predictions: lower weighted log-loss, accuracy on strong signals no lower, at most 2
-points lower on kept labels, and action-needed recall (each at its own re-tuned threshold) at the
-target. Otherwise it is kept for `status` but not used.
+removals, teacher labels), and **activated only if it beats the unchanged model forward in time**:
+the signals are cut, oldest first, into 6 blocks with about as many strong signals each, and each
+block after the first is predicted by a head fit only on the blocks before it, with the weights a
+run at that moment would have used. On those predictions, recent ones counting more, it needs lower
+weighted log-loss, accuracy on strong signals no lower, at most 2 points lower on kept labels, and
+action-needed recall (each at its own re-tuned threshold) at the target. Otherwise it is kept for
+`status` but not used. A random split would mix past and future and let a head pass that only
+fits an old habit; forward in time, a habit you dropped does not predict what you did next.
 
 ### Re-tuned thresholds
 
-The same out-of-fold probabilities (the head's when active, else the model's) re-tune the two
-policy thresholds, with your priorities:
+The same forward predictions (the head's when active, else the model's own probabilities) re-tune
+the two policy thresholds, with your priorities and recent signals counting more:
 
 - `action_threshold`: the highest value (0.02 .. 0.5) that keeps action-needed recall at
   `action_recall_target` (0.9) over all action-needed signals. It falls at once when recall is
@@ -527,7 +538,7 @@ predicted class, corrected class) in `state.sqlite`:
    handful of corrections moves the decision boundary near those emails instead of overwriting
    what the model already knew. The original head is kept as `base_coef.npy` /
    `base_intercept.npy`, so re-running `personalize` re-anchors to it and uses all
-   corrections collected so far.
+   corrections collected so far, each weighted by its age as in `learn` (`[learn] half_life_days`).
 3. It writes a new package `<name>-personal` (version bumped) under `<data dir>/models/`,
    with its `metrics.personalized` block recording only counts and training accuracy before
    and after (no content), and switches `model.ref` to it.

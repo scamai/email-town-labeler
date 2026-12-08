@@ -218,11 +218,14 @@ Local overrides take precedence and are not written back to the provider.
 **The model learns from the categories you choose.** Each model decision keeps the model's scores over the
 seven classes and eight yes/no facts (mailing-list headers, Gmail tab, calendar invite) in `learning.sqlite`:
 numbers under the message's opaque key, no mail content. A category you set on a message is a correction of
-that decision (Undo takes it back); a model category left alone for 7 days counts as a weak confirmation.
+that decision (Undo takes it back), dated when you chose it; a model category left alone for 7 days counts as
+a weak confirmation. Recent choices count more (half after 90 days), so the model follows when what a
+category means to you changes.
 Sender rules are not used, so one rule does not turn a single sender into dozens of examples. Once there are
 30 corrections, at most once a day, the workbench fits a small personal head on top of the model with the same
-code as [`learn`](models.md#improving-from-use-learn) and keeps it only if it beats the unchanged model on
-held-out messages; it also re-tunes the action and promotional thresholds. The listed model categories are
+code as [`learn`](models.md#improving-from-use-learn) and keeps it only if, fit on your earlier choices, it
+predicts your later ones better than the unchanged model; it also re-tunes the action and promotional
+thresholds. The listed model categories are
 re-decided from the stored scores at once (the model does not run again), and new mail uses the head as it
 arrives. Mail listed before learning existed is classified once more so it can be learned from too.
 `[learn] auto = false` in `config.toml` turns it off; deleting `personal.json` in the workbench folder
@@ -361,7 +364,7 @@ sending persist locally, including attachment bytes, without additional applicat
 and screenshots are part of the local machine's privacy boundary.
 
 The workbench data directory (`data_dir/workbench/`) stores, in `accounts.json`, registry connection settings
-(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories, sender rules (a keyed hash of each address, never the address), legacy completion flags and revisions, which categories are bundled and pane widths; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
+(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories and when each was chosen, sender rules (a keyed hash of each address, never the address), legacy completion flags and revisions, which categories are bundled and pane widths; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
 (`mail/mail.sqlite`); operation receipts may include rejected SMTP recipient addresses for recovery. OAuth credentials
 (`accounts/`) and the private launch URL (`launch.json`) are private files; IMAP passwords use the OS vault. Logs exclude mail content.
 Read the full [privacy model](privacy.md).

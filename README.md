@@ -433,7 +433,9 @@ The service learns from these once a day, on your machine, from numbers it store
 labeled each message (no mail is re-read):
 
 - a small **personal head** on the model's scores, pulled toward the unchanged model so a few
-  corrections only nudge it, and used **only if it beats the model on held-out signals**;
+  corrections only nudge it, and used **only if, fit on your earlier signals, it predicts your
+  later ones better than the model**. Recent corrections count more (half after 90 days), so
+  when what a label means to you changes, it follows;
 - re-tuned `action_threshold` / `promotional_threshold`: `action needed` recall first, and
   nothing important in `promotional`.
 

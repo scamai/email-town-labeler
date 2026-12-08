@@ -15,6 +15,11 @@ Signals (one per message; earlier kinds win):
 
 Reading, archiving or starring mail is never used.
 
+What a label means differs between people and drifts over time, so a signal counts by how recently it was
+given: its weight is halved every `half_life_days` (0 = never). Its time is when you gave it: the correction
+or removal for those, the teacher's label for teacher, the decision for teacher_none and confirm. Without a
+recent signal the head falls back toward the unchanged model rather than keep an old habit.
+
 The personal head is multinomial logistic regression on x = [scores, features]:
 
     p = softmax(W x + c),   W0 = [I 0], c0 = 0   (W0, c0 reproduce the model exactly)
@@ -24,11 +29,14 @@ loss_i is cross-entropy for a class and -log(1 - p_k) for "not class k". The pri
 not on its weights: the mean squared change of the logits over the training messages, so it does not depend
 on the inputs' scale or number. `prior_strength` acts like that many messages on which the model is right:
 a few signals barely move it; many consistent ones do. A head is fit only with at least `min_examples` strong
-signals (correction, removal, teacher) and is activated only if, on 5-fold out-of-fold predictions, it beats
-the unchanged model: lower weighted log-loss, accuracy on strong signals no worse, accuracy on confirmed
-labels at most 2 points worse, action-needed recall no worse. Otherwise the model is used as is.
+signals (correction, removal, teacher) and is activated only if it beats the unchanged model forward in time:
+the signals are cut, oldest first, into BLOCKS blocks of about as many strong signals each, and every block
+after the first is predicted by a head fit only on the blocks before it (as if learning had run then). On
+those predictions, weighted by recency, it needs lower weighted log-loss, accuracy on strong signals no worse,
+accuracy on confirmed labels at most 2 points worse, action-needed recall no worse. A head that only fits an
+old habit does not predict what you did next and is not used. Otherwise the model is used as is.
 
-The same out-of-fold probabilities re-tune `action_threshold` (the highest that keeps action-needed recall
+The same forward probabilities re-tune `action_threshold` (the highest that keeps action-needed recall
 at `action_recall_target`) and `promotional_threshold` (the lowest at which at most
 `promo_important_max_rate` of mail labeled promotional is important: action needed, personal/unknown, or a
 promotional label you removed). Moves toward safety (more action-needed recall, fewer promotional labels) are
@@ -86,7 +94,8 @@ _CATEGORY = {
 }
 STRONG = ("correction", "removal", "teacher")
 KINDS = ("correction", "removal", "teacher", "teacher_none", "confirm")
-FOLDS = 5
+# forward check: time blocks of strong signals; each after the first is predicted from the earlier ones
+BLOCKS = 6
 CONFIRM_TOLERANCE = 0.02
 MIN_TUNE = 10  # positives of a class before its threshold may move toward safety
 MIN_TUNE_RELAX = 30  # ...and before action_threshold may rise
@@ -150,6 +159,24 @@ def softmax(Z: np.ndarray) -> np.ndarray:
     Z = Z - Z.max(axis=-1, keepdims=True)
     E = np.exp(Z)
     return E / E.sum(axis=-1, keepdims=True)
+
+
+def recency(age_seconds: Any, half_life_days: float) -> np.ndarray:
+    """How much a signal this old counts, 1 when new: halved every `half_life_days`; 0 days = always 1.
+    A negative age (a clock that moved back) counts as new."""
+    age = np.maximum(np.asarray(age_seconds, dtype=np.float64), 0.0)
+    if not half_life_days or half_life_days <= 0:
+        return np.ones_like(age)
+    return np.exp2(-age / (half_life_days * DAY))
+
+
+def wmean(values: np.ndarray, weights: np.ndarray) -> float | None:
+    """The weighted mean of `values`, or None when there are none. If every weight is 0 (signals so old that
+    recency underflowed), they count alike."""
+    if not len(values):
+        return None
+    tot = float(weights.sum())
+    return float((values * weights).sum() / tot) if tot > 0 else float(np.mean(values))
 
 
 # -- the personal head ------------------------------------------------------------------------------
@@ -276,14 +303,22 @@ class Examples:
     X: np.ndarray  # (n, K + F): scores then features
     y: np.ndarray  # class index, or -1
     neg: np.ndarray  # "not this class" index, or -1
-    w: np.ndarray
+    w: np.ndarray  # kind weight x recency: what each signal counts for in training
     kind: list[str]
     ids: list[str]
+    t: np.ndarray | None = None  # when each signal was given (seconds); default: all at once
+    r: np.ndarray | None = None  # recency (1 = new), the share of `w` that is about time; default 1
+
+    def __post_init__(self) -> None:
+        n = len(self.kind)
+        self.t = np.zeros(n) if self.t is None else np.asarray(self.t, dtype=np.float64)
+        self.r = np.ones(n) if self.r is None else np.asarray(self.r, dtype=np.float64)
 
     def __len__(self) -> int:
         return len(self.kind)
 
     def take(self, idx: np.ndarray) -> Examples:
+        assert self.t is not None and self.r is not None
         return Examples(
             self.X[idx],
             self.y[idx],
@@ -291,6 +326,8 @@ class Examples:
             self.w[idx],
             [self.kind[i] for i in idx],
             [self.ids[i] for i in idx],
+            self.t[idx],
+            self.r[idx],
         )
 
     def counts(self) -> dict[str, int]:
@@ -319,7 +356,8 @@ def teacher_enabled(cfg: Any) -> bool:
 
 
 def collect(store: Any, model_id: str, cfg: Any, *, now: float | None = None) -> Examples:
-    """Every usable signal for `model_id` since the last reset, newest `max_examples` decisions."""
+    """Every usable signal for `model_id` since the last reset, newest `max_examples` decisions, each
+    weighted by its kind and by how recently it was given (`half_life_days`)."""
     now = time.time() if now is None else now
     reset = _float(store.get(RESET_TS))
     rows = store.learning_rows(model_id, since_ts=reset, limit=cfg.learn_max_examples)
@@ -331,9 +369,16 @@ def collect(store: Any, model_id: str, cfg: Any, *, now: float | None = None) ->
     )
     gaps = history_gaps(store)
     wait = cfg.learn_teacher_wait_days * DAY
-    X, y, neg, w, kind, ids = [], [], [], [], [], []
+    X, y, neg, w, kind, ids, when = [], [], [], [], [], [], []
 
-    def add(r: dict, k: str, weight: float, pos: str | None = None, not_cls: str | None = None) -> None:
+    def add(
+        r: dict,
+        k: str,
+        weight: float,
+        pos: str | None = None,
+        not_cls: str | None = None,
+        at: Any = None,
+    ) -> None:
         if weight <= 0:
             return
         z, f = r["scores"], r["feats"]
@@ -345,22 +390,25 @@ def collect(store: Any, model_id: str, cfg: Any, *, now: float | None = None) ->
         w.append(weight)
         kind.append(k)
         ids.append(r["msg_id"])
+        # when the signal was given: the correction's or teacher label's own time, else the decision's
+        t = _float(at)
+        when.append(min(t if t is not None else float(r["ts"]), now))
 
     for r in rows:
         if r["fb"]:
             if r["fb_corrected"] is not None:
                 c = model_class(r["fb_corrected"])
                 if c:
-                    add(r, "correction", cfg.learn_correction_weight, pos=c)
+                    add(r, "correction", cfg.learn_correction_weight, pos=c, at=r.get("fb_ts"))
             else:
                 was = r["fb_predicted"]
                 if was != NEW_SENDER and model_class(was):  # "not new sender" says nothing about a class
-                    add(r, "removal", cfg.learn_removal_weight, not_cls=was)
+                    add(r, "removal", cfg.learn_removal_weight, not_cls=was, at=r.get("fb_ts"))
             continue
         if use_teacher and r["t"]:
             c = model_class(r["t_cls"])
             if c:
-                add(r, "teacher", cfg.learn_teacher_weight, pos=c)
+                add(r, "teacher", cfg.learn_teacher_weight, pos=c, at=r.get("t_ts"))
             continue  # a teacher label with no class (awaiting reply): no signal either way
         age = now - r["ts"]
         # Silence (no teacher label, our label kept) only means something for mail decided on arrival:
@@ -384,13 +432,17 @@ def collect(store: Any, model_id: str, cfg: Any, *, now: float | None = None) ->
             and age >= cfg.learn_confirm_days * DAY
         ):
             add(r, "confirm", cfg.learn_confirm_weight, pos=c)
+    t = np.asarray(when, dtype=np.float64)
+    rec = recency(now - t, cfg.learn_half_life_days)
     return Examples(
         np.asarray(X, dtype=np.float64).reshape(-1, K + F),
         np.asarray(y, dtype=np.int64),
         np.asarray(neg, dtype=np.int64),
-        np.asarray(w, dtype=np.float64),
+        np.asarray(w, dtype=np.float64) * rec,
         kind,
         ids,
+        t,
+        rec,
     )
 
 
@@ -490,21 +542,49 @@ def fit(
 
 
 # -- evaluation -------------------------------------------------------------------------------------
-def _fold(msg_id: str) -> int:
-    return int(hashlib.sha256(msg_id.encode("utf-8")).hexdigest()[:8], 16) % FOLDS
+def time_blocks(ex: Examples, blocks: int = BLOCKS) -> np.ndarray:
+    """Each example's block 0..blocks-1, oldest first, cut so that each block holds about as many strong
+    signals: a block starts at a strong signal, and weaker ones join the block of the next strong one.
+    Signals given at the same moment keep the store's order (newest first), oldest last-listed first."""
+    n = len(ex)
+    if not n:
+        return np.zeros(0, dtype=np.int64)
+    assert ex.t is not None
+    order = np.lexsort((-np.arange(n), ex.t))  # by time; ties: later in the list = older
+    strong = np.isin(np.array(ex.kind), STRONG)[order]
+    n_strong = int(strong.sum())
+    if not n_strong:
+        return np.zeros(n, dtype=np.int64)
+    before = np.cumsum(strong) - strong  # strong signals strictly earlier
+    out = np.empty(n, dtype=np.int64)
+    out[order] = np.minimum(before * blocks // n_strong, blocks - 1)
+    return out
 
 
-def out_of_fold(ex: Examples, lam: float, init: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
-    """Each example's head probabilities from a head fit without its fold (warm-started at `init`)."""
+def forward(ex: Examples, lam: float, blocks: int = BLOCKS) -> tuple[np.ndarray, np.ndarray]:
+    """(P, seen): head probabilities for every example after the first time block, each from a head fit
+    only on the blocks before it; `seen` marks those examples. Training weights are recency as of the
+    block's start, as a run at that moment would have had them: exponential decay keeps their ratios,
+    so only the overall scale against the prior changes, and that is restored."""
+    assert ex.r is not None
+    b = time_blocks(ex, blocks)
     P = np.zeros((len(ex), K))
-    folds = np.array([_fold(i) for i in ex.ids], dtype=np.int64)
-    for k in range(FOLDS):
-        test = np.flatnonzero(folds == k)
-        if not len(test):
+    seen = np.zeros(len(ex), dtype=bool)
+    init = None
+    for k in range(1, blocks):
+        test = np.flatnonzero(b == k)
+        train = np.flatnonzero(b < k)
+        if not len(test) or not len(train):
             continue
-        W, c = fit(ex.take(np.flatnonzero(folds != k)), lam=lam, init=init)
+        sub = ex.take(train)
+        start = float(ex.r[test].min())  # recency, as of now, of the block's oldest signal: when it starts
+        if start > 0:
+            sub.w = sub.w / start
+        W, c = fit(sub, lam=lam, init=init)
+        init = (W, c)
         P[test] = softmax(ex.X[test] @ W.T + c)
-    return P
+        seen[test] = True
+    return P, seen
 
 
 def base_proba(ex: Examples) -> np.ndarray:
@@ -519,26 +599,27 @@ def metrics(P: np.ndarray, ex: Examples, *, action_threshold: float) -> dict[str
     loss[pos] = -np.log(np.maximum(P[idx[pos], ex.y[pos]], 1e-12))
     loss[negm] = -np.log(np.maximum(1 - P[idx[negm], ex.neg[negm]], 1e-12))
     top = P.argmax(axis=1)
-    right = np.where(pos, top == ex.y, np.where(negm, top != ex.neg, False))
+    right = np.where(pos, top == ex.y, np.where(negm, top != ex.neg, False)).astype(np.float64)
     kinds = np.array(ex.kind)
     strong = np.isin(kinds, STRONG)
     conf = kinds == "confirm"
     act = ex.y == A
+    r = ex.r if ex.r is not None else np.ones(n)  # rates count recent signals more, as training does
     out: dict[str, Any] = {
         "n": n,
         "log_loss": float((ex.w * loss).sum() / max(ex.w.sum(), 1e-12)),
-        "acc_strong": float(right[strong].mean()) if strong.any() else None,
+        "acc_strong": wmean(right[strong], r[strong]),
         "n_strong": int(strong.sum()),
-        "acc_confirm": float(right[conf].mean()) if conf.any() else None,
+        "acc_confirm": wmean(right[conf], r[conf]),
         "n_confirm": int(conf.sum()),
-        "action_recall": float((P[act, A] >= action_threshold).mean()) if act.any() else None,
+        "action_recall": wmean((P[act, A] >= action_threshold).astype(np.float64), r[act]),
         "n_action": int(act.sum()),
     }
     return out
 
 
 def better(head: dict, base: dict, *, recall_target: float = 1.0) -> tuple[bool, str]:
-    """Whether the head's out-of-fold metrics beat the unchanged model's; and why not.
+    """Whether the head's forward-in-time metrics beat the unchanged model's; and why not.
 
     Action-needed recall (each at its own re-tuned threshold) must reach the target, or the model's own
     recall when that is lower."""
@@ -555,7 +636,7 @@ def better(head: dict, base: dict, *, recall_target: float = 1.0) -> tuple[bool,
             False,
             f"action needed recall worse ({head['action_recall']:.3f} vs {base['action_recall']:.3f})",
         )
-    return True, "better than the model on held-out signals"
+    return True, "better than the model at predicting later signals"
 
 
 # -- thresholds -------------------------------------------------------------------------------------
@@ -566,13 +647,14 @@ def tune_policy(
     current: Mapping[str, float],
     cfg: Any,
 ) -> tuple[dict[str, float], dict[str, Any]]:
-    """New (action_threshold, promotional_threshold) from out-of-fold probabilities; and what was seen."""
+    """New (action_threshold, promotional_threshold) from held-out probabilities; and what was seen."""
     out = dict(current)
     info: dict[str, Any] = {}
     w = ex.w
     # action needed: the highest threshold that keeps recall at the target. Recall is counted per message
-    # (hits / all action-needed signals): kept labels are the hits, corrections the misses. Kept labels all
-    # sit above the current threshold, so raising it also needs unbiased evidence (corrections, teacher).
+    # (hits / all action-needed signals), recent ones counting more: kept labels are the hits, corrections
+    # the misses. Kept labels all sit above the current threshold, so raising it also needs unbiased
+    # evidence (corrections, teacher).
     kinds = np.array(ex.kind)
     act = ex.y == A
     n_act = int(act.sum())
@@ -580,7 +662,8 @@ def tune_policy(
     info["n_action"], info["n_action_unbiased"] = n_act, n_act_unbiased
     t_cur = float(current["action_threshold"])
     if not cfg.is_explicit("action_threshold") and n_act >= MIN_TUNE:
-        rec = np.array([(P[act, A] >= t).mean() for t in ACT_GRID])
+        r_act = ex.r[act] if ex.r is not None else np.ones(n_act)
+        rec = np.array([wmean((P[act, A] >= t).astype(np.float64), r_act) for t in ACT_GRID])
         ok = ACT_GRID[rec >= cfg.learn_action_recall_target]
         t_best = float(ok.max()) if len(ok) else float(ACT_GRID[0])
         info["action_threshold_fit"] = t_best
@@ -648,26 +731,37 @@ def run(
     lam = cfg.learn_prior_strength
     tune = cfg.learn_tune_policy and len(ex) > 0
 
-    def tuned(P: np.ndarray) -> tuple[dict[str, float], dict[str, Any]]:
-        if tune:
-            return tune_policy(P, ex, current=current_policy, cfg=cfg)
+    def tuned(P: np.ndarray, on: Examples) -> tuple[dict[str, float], dict[str, Any]]:
+        if tune and len(on):
+            return tune_policy(P, on, current=current_policy, cfg=cfg)
         return {k: round(float(v), 2) for k, v in current_policy.items()}, {}
 
     P_use = base_proba(ex)
-    policy, info = tuned(P_use)
+    policy, info = tuned(P_use, ex)
     if ex.n_strong < cfg.learn_min_examples:
         art.reason = (
             f"collecting signals: {ex.n_strong} of {cfg.learn_min_examples} corrections/teacher labels"
         )
     else:
-        # each side is scored with the thresholds it would run with (re-tuned on its own probabilities)
+        # Forward in time: each later block predicted by a head fit on the earlier ones only. Both sides are
+        # scored on the same signals, each with the thresholds it would run with (re-tuned on its own
+        # probabilities).
         W, c = fit(ex, lam=lam)
-        P_head = out_of_fold(ex, lam, init=(W, c))
-        pol_head, info_head = tuned(P_head)
-        m_head = metrics(P_head, ex, action_threshold=pol_head["action_threshold"])
-        m_base = metrics(P_use, ex, action_threshold=policy["action_threshold"])
+        P_fwd, seen = forward(ex, lam)
+        idx = np.flatnonzero(seen)
+        ev, P_head, P_base = ex.take(idx), P_fwd[idx], P_use[idx]
+        pol_head, info_head = tuned(P_head, ev)
+        pol_base, _ = tuned(P_base, ev)
+        m_head = metrics(P_head, ev, action_threshold=pol_head["action_threshold"])
+        m_base = metrics(P_base, ev, action_threshold=pol_base["action_threshold"])
         ok, why = better(m_head, m_base, recall_target=cfg.learn_action_recall_target)
-        art.metrics = {"heldout_head": m_head, "heldout_base": m_base, "prior_strength": lam}
+        art.metrics = {
+            "heldout_head": m_head,
+            "heldout_base": m_base,
+            "prior_strength": lam,
+            "validation": f"forward, {BLOCKS} time blocks",
+            "half_life_days": cfg.learn_half_life_days,
+        }
         art.reason = why
         digest = hashlib.sha256(np.round(np.hstack([W.ravel(), c]), 6).tobytes()).hexdigest()[:10]
         art.head = PersonalHead(W, c, f"personal-{digest}", model_id)

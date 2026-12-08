@@ -17,7 +17,7 @@ def test_state_persists_only_workflow_fields_and_undo_is_atomic(tmp_path: Path):
     first = message_key("a", "1")
     second = message_key("b", "1")
     before = state.edit([first, second], "done")
-    assert all(set(row) == {"id", "done", "category", "revision"} for row in before)
+    assert all(set(row) == {"id", "done", "category", "category_ts", "revision"} for row in before)
     assert state.read([first, second])[first]["done"] == 1
 
     state.edit([first], "category", "orders")
@@ -149,3 +149,44 @@ def test_sender_rules_set_clear_and_restore(tmp_path: Path):
     for not_a_decision in ("new_sender", "unknown", "made_up"):
         with pytest.raises(ValueError, match="Choose a category"):
             state.set_sender_rules([a], not_a_decision)
+
+
+def test_category_is_dated_when_chosen_and_undo_restores_the_date(tmp_path: Path):
+    now = [1_000.0]
+    state = LocalState(tmp_path / "workflow.sqlite", clock=lambda: now[0])
+    key = message_key("a", "1")
+    state.edit([key], "category", "orders")
+    assert state.read([key])[key]["category_ts"] == 1_000.0
+    now[0] = 2_000.0
+    state.edit([key], "category", "travel")
+    assert state.read([key])[key]["category_ts"] == 2_000.0
+    state.edit([key], "done")  # not a category choice: the date stays
+    assert state.read([key])[key]["category_ts"] == 2_000.0
+
+
+def test_undo_of_a_category_brings_back_its_old_date(tmp_path: Path):
+    now = [1_000.0]
+    state = LocalState(tmp_path / "workflow.sqlite", clock=lambda: now[0])
+    key = message_key("a", "1")
+    state.edit([key], "category", "orders")
+    now[0] = 2_000.0
+    before = state.edit([key], "category", "travel")
+    state.undo(before)
+    row = state.read([key])[key]
+    assert row["category"] == "orders" and row["category_ts"] == 1_000.0
+
+
+def test_a_workflow_file_from_before_dates_gets_the_column(tmp_path: Path):
+    import sqlite3
+
+    path = tmp_path / "workflow.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE workflow (id TEXT PRIMARY KEY, done INTEGER NOT NULL DEFAULT 0, category TEXT, revision INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute("INSERT INTO workflow VALUES ('old', 0, 'orders', 1)")
+    state = LocalState(path, clock=lambda: 5.0)
+    assert state.read(["old"])["old"]["category_ts"] is None  # chosen before dates were kept
+    state.edit(["new"], "category", "travel")
+    assert state.read(["new"])["new"]["category_ts"] == 5.0
+    LocalState(path)  # opening again does not try to add it twice

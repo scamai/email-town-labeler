@@ -194,8 +194,9 @@ def test_head_refused_when_it_does_not_beat_the_model(tmp_path):
     fill(s, 300, newsletter_looks_promo=False)  # the model is already right: nothing to learn
     res = learn.run(s, "base@1", Config(), current_policy=POL, base_policy=POL, now=NOW)
     a = res.artifact
-    assert a.head is not None and a.metrics["heldout_head"]["n"] == 300
-    if a.active:  # it may only activate if it truly beats the model held out
+    # forward check: the oldest block only trains; every later signal is predicted from earlier ones
+    assert a.head is not None and a.metrics["heldout_head"]["n"] == 300 - 300 // learn.BLOCKS
+    if a.active:  # it may only activate if it truly beats the model on later signals
         assert a.metrics["heldout_head"]["log_loss"] < a.metrics["heldout_base"]["log_loss"]
         assert a.metrics["heldout_head"]["acc_strong"] >= a.metrics["heldout_base"]["acc_strong"]
 
@@ -262,8 +263,12 @@ def test_collect_signal_kinds_and_priority(tmp_path):
     # with the teacher off, kept labels are weak confirmations instead
     off = learn.collect(s, "m@1", Config(learn_teacher="off"), now=NOW)
     got = {i: (k, w) for i, k, w in zip(off.ids, off.kind, off.w)}
-    assert got["kept"] == ("confirm", 0.2) and "dry" not in got and "unlabeled" not in got
-    assert got["teach"] == ("confirm", 0.2) and "kept_young" not in got  # teacher rows ignored
+    # kind weight x recency: kept 10 days ago, halved every half_life_days (90)
+    assert got["kept"] == ("confirm", pytest.approx(0.2 * 2 ** (-10 / 90))) and "dry" not in got
+    assert "unlabeled" not in got
+    never = learn.collect(s, "m@1", Config(learn_teacher="off", learn_half_life_days=0), now=NOW)
+    assert dict(zip(never.ids, never.w))["kept"] == 0.2  # 0 = signals never fade
+    assert got["teach"] == ("confirm", got["kept"][1]) and "kept_young" not in got  # teacher rows ignored
     assert (
         learn.collect(s, "m@1", Config(learn_teacher="off", learn_confirm_weight=0), now=NOW).counts()[
             "confirm"
