@@ -919,11 +919,13 @@ def test_quitting_finishes_a_long_bulk_action_instead_of_cutting_it_off(tmp_path
     the rest stayed in the inbox. Quitting now waits as long as messages keep finishing."""
     from email_town_labeler.desktop import manager as manager_module
 
-    monkeypatch.setattr(manager_module, "MAIL_STALL", 0.3)  # far shorter than the whole job below
+    # Half the whole job below, so a wait counted from the start stops it; five writes long, so a busy CI
+    # runner (a 300 ms window cut this off at 4 and 6 of 10 on 2026-12-08, run 48180534307) keeps going.
+    monkeypatch.setattr(manager_module, "MAIL_STALL", 1.0)
     w, mine, _other, first = counting_mail(tmp_path, n=10)
     slow = mine.mutate
-    # 10 x 120 ms = 1.2 s: each write outlasts a 50 ms check, so a wait counted from the start would stop it
-    mine.mutate = lambda mid, action: (time.sleep(0.12), slow(mid, action))[1]
+    # 10 x 200 ms = 2 s: each write outlasts a 50 ms check
+    mine.mutate = lambda mid, action: (time.sleep(0.2), slow(mid, action))[1]
     ids = [m["id"] for m in w.snapshot()["messages"] if m["account_id"] == first]
     request = uuid.uuid4().hex
     w.mail_action({"request_id": request, "ids": ids, "action": "trash"})
