@@ -9,7 +9,7 @@ import pytest
 from email_town_labeler.config import Paths
 from email_town_labeler.desktop import drafting, tidy
 from email_town_labeler.desktop.manager import Workbench
-from email_town_labeler.desktop.state import LocalState
+from email_town_labeler.desktop.state import LocalState, message_key
 
 
 def row(key, sender="Shop <shop@example.test>", category="promotional", **more):
@@ -254,3 +254,134 @@ def test_done_takes_a_message_off_the_reply_list_and_other_folders_have_no_plan(
     assert bench.tidy()["replies"] == [ask]
     bench.folder = "trash"
     assert bench.tidy()["groups"] == [] and bench.tidy()["folder"] == "trash"
+
+
+# ─── Automatic archiving ───
+
+
+@pytest.fixture
+def live(tmp_path):
+    """A mailbox whose mail can change, and a clock: rules turned on at 1000 s."""
+    paths = Paths.default(tmp_path / "home").ensure()
+
+    class Live(Mailbox):
+        mail, moved, fail = {}, [], False
+
+        def list(self, _limit, folder="inbox"):
+            return [
+                {"provider_id": k, "headers": {"subject": s, "from": f}, "internal_date": at, "category": c,
+                 "label_ids": ["STARRED"] if star else []}
+                for k, (s, f, c, at, star) in self.mail.items()
+            ], False  # fmt: skip
+
+        def mutate(self, provider_id, action):
+            self.moved.append((provider_id, action))
+            if self.fail:
+                raise OSError("offline")
+            self.mail.pop(provider_id)
+
+    Live.mail, Live.moved = {"old": ("Build 1", BOT, "updates", 5_000, False)}, []
+    made = Workbench(tmp_path / "w", paths, reader_factory=Live, classifier=object(), undo_seconds=0)
+    made.accounts.add("One", "imap", {"host": "one.example", "username": "u", "port": 993})
+    made.state.clock = lambda: 1000
+    made._refresh()
+    yield made, Live
+    made.close()
+
+
+BOT = "Bot <bot@example.test>"
+
+
+def settle(bench):
+    bench._refresh()
+    if bench.outbox_worker:
+        bench.outbox_worker.join(5)
+
+
+def turn_on(bench):
+    bench.set_auto_archive({"id": ids(bench)["Build 1"], "on": True})
+
+
+def test_only_new_mail_of_the_chosen_kind_is_archived_and_never_trashed(live):
+    bench, box = live
+    settle(bench)
+    assert box.moved == []  # nothing is automatic until it is turned on
+    turn_on(bench)
+    late = 1_000_000
+    box.mail |= {
+        "new": ("Build 2", BOT, "updates", late, False),
+        "star": ("Build 3", BOT, "updates", late, True),
+        "ask": ("Build broke, please look", BOT, "action_needed", late, False),
+        "ad": ("Upgrade", BOT, "promotional", late, False),
+        "other": ("Hello", "Eve <eve@example.test>", "updates", late, False),
+    }
+    settle(bench)
+    assert box.moved == [("new", "archive")]
+    assert [(r["category"], r["count"]) for r in bench.tidy()["auto"]] == [("updates", 1)]
+
+
+def test_mail_you_put_back_stays_even_with_a_new_provider_id(live):
+    bench, box = live
+    turn_on(bench)
+    new = ("Build 2", BOT, "updates", 1_000_000, False)
+    box.mail["uid-7"] = new
+    settle(bench)
+    box.mail["uid-9"] = new  # restored: IMAP gives it a new UID
+    settle(bench)
+    settle(bench)
+    assert box.moved == [("uid-7", "archive")]
+
+
+def test_a_failed_automatic_archive_is_not_repeated_or_counted(live):
+    bench, box = live
+    turn_on(bench)
+    box.fail = True
+    box.mail["new"] = ("Build 2", BOT, "updates", 1_000_000, False)
+    settle(bench)
+    settle(bench)
+    assert box.moved == [("new", "archive")] and bench.tidy()["auto"][0]["count"] == 0
+    assert "Build 2" in ids(bench)
+
+
+def test_mail_waits_for_an_account_that_cannot_be_written_yet(live, monkeypatch):
+    bench, box = live
+    turn_on(bench)
+    box.mail["new"] = ("Build 2", BOT, "updates", 1_000_000, False)
+    with monkeypatch.context() as offline:
+        offline.setattr(
+            box, "capabilities", lambda _self: {"send": False, "write": False, "reason": "read only"}
+        )
+        settle(bench)
+        assert box.moved == []
+    settle(bench)  # permission is back: the message was not used up meanwhile
+    assert box.moved == [("new", "archive")]
+
+
+def test_your_own_category_wins_over_an_automatic_archive(live):
+    bench, box = live
+    turn_on(bench)
+    box.mail["new"] = ("Build 2", BOT, "updates", 1_000_000, False)
+    account = bench.accounts.all()[0]["id"]
+    bench.state.edit([message_key(account, "new")], "category", "action_needed")
+    settle(bench)
+    assert box.moved == []
+
+
+def test_an_automatic_archive_survives_a_restart_and_can_be_stopped(live, tmp_path):
+    bench, box = live
+    turn_on(bench)
+    assert bench.tidy()["groups"][0]["auto"] is True
+    (saved,) = LocalState(tmp_path / "w" / "workflow.sqlite").auto_archive().values()
+    assert (saved["name"], saved["since"]) == ("Bot (bot@example.test)", 1_000_000)
+    bench.set_auto_archive({"key": bench.tidy()["auto"][0]["key"], "on": False})
+    box.mail["new"] = ("Build 2", BOT, "updates", 1_000_000, False)
+    settle(bench)
+    assert box.moved == [] and bench.tidy()["auto"] == []
+
+
+def test_mail_that_may_need_you_cannot_be_archived_automatically(bench):
+    with pytest.raises(ValueError, match="may need you"):
+        bench.set_auto_archive({"id": ids(bench)["ask"], "on": True})
+    for bad in ({}, {"id": "x", "on": True}, {"key": "x", "on": False}):
+        with pytest.raises(ValueError):
+            bench.set_auto_archive(bad)

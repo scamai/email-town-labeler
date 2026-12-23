@@ -50,6 +50,16 @@ class LocalState:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS tidy_choices (sender TEXT PRIMARY KEY, choice TEXT NOT NULL)"
             )
+            # Senders whose new mail of one category is archived as it arrives. Unlike the rows above this keeps
+            # a readable name: that mail never shows in the Inbox, so the list is where you find and stop it.
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS auto_archive (sender TEXT PRIMARY KEY, name TEXT NOT NULL, "
+                "category TEXT NOT NULL, since INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 0)"
+            )
+            # Messages already archived that way (keyed hashes): each once, so one you restore stays.
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS auto_archived (message TEXT PRIMARY KEY, at INTEGER NOT NULL)"
+            )
         path.chmod(0o600)
 
     @contextmanager
@@ -236,6 +246,37 @@ class LocalState:
                 "ON CONFLICT(sender) DO UPDATE SET choice=excluded.choice",
                 list(choices.items()),
             )
+
+    # ─── Automatic archiving: only senders you turned on, only mail that arrives after that ───
+
+    def auto_archive(self) -> dict[str, dict]:
+        with self.lock, self._connect() as db:
+            return {row["sender"]: dict(row) for row in db.execute("SELECT * FROM auto_archive")}
+
+    def set_auto_archive(self, sender: str, name: str = "", category: str = "", *, on: bool) -> None:
+        with self.lock, self._connect() as db:
+            if on:
+                db.execute(
+                    "INSERT OR IGNORE INTO auto_archive(sender, name, category, since) VALUES (?, ?, ?, ?)",
+                    (sender, name[:200], category, int(self.clock()) * 1000),
+                )
+            else:
+                db.execute("DELETE FROM auto_archive WHERE sender=?", (sender,))
+
+    def claim_auto(self, messages: list[str]) -> set[str]:
+        """The ones never claimed before, now claimed. Claimed before the write: a write whose result is
+        unknown is not repeated, and a message moved back to the Inbox is left there."""
+        now = int(self.clock())
+        with self.lock, self._connect() as db:
+            return {
+                m
+                for m in dict.fromkeys(messages)
+                if db.execute("INSERT OR IGNORE INTO auto_archived VALUES (?, ?)", (m, now)).rowcount
+            }
+
+    def count_auto(self, senders: list[str]) -> None:
+        with self.lock, self._connect() as db:
+            db.executemany("UPDATE auto_archive SET count=count+1 WHERE sender=?", [(s,) for s in senders])
 
     def restore_sender_rules(self, previous: list[tuple[str, str | None]]) -> None:
         with self.lock, self._connect() as db:

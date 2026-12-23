@@ -139,6 +139,8 @@ class Workbench:
         self.sender_rules = self.state.sender_rules()  # sender key -> category
         self.sender_keys: dict[str, str | None] = {}  # From header -> sender key (None: no address)
         self.tidy_choices = self.state.tidy_choices()  # keyed hash of sender and category -> choice
+        self.auto_rules = self.state.auto_archive()  # the same hash -> {"name", "category", "since", "count"}
+        self.auto_jobs: dict[str, dict[str, str]] = {}  # request id -> {message key: rule}
         self.reply_drafts: OrderedDict[str, dict] = OrderedDict()  # message key -> draft; memory only
         self.draft_slots = threading.BoundedSemaphore(3)
         self.cache = ListCache(root / "cache.sqlite")
@@ -519,6 +521,10 @@ class Workbench:
             for worker in workers:
                 while worker.is_alive() and not self.stop.is_set():
                     worker.join(0.2)
+            try:
+                self._auto_archive()
+            except Exception as e:  # noqa: BLE001 - the mail simply stays in the Inbox
+                log.warning("automatic archive skipped (%s)", type(e).__name__)
         finally:
             with self.lock:
                 self.refreshing, self.last_refresh = False, int(time.time() * 1000)
@@ -1153,6 +1159,7 @@ class Workbench:
                     self.outbox_jobs.pop(request_id, None)
                     self._touch()
             self.mail_store.finish(request_id, result)
+            self._count_auto(request_id, result)
             with self.lock:
                 # A read or star that succeeded is already on the row; only leaving the folder, a failure
                 # or a thrown-away list needs the mailbox read again, and then once, after the last write.
@@ -1405,7 +1412,12 @@ class Workbench:
         result = tidy.plan(
             snap["messages"] if inbox else [],
             (lambda row: choices.get(self._tidy_key(row))) if choices else (lambda _row: None),
+            lambda row: bool(self.auto_rules) and self._tidy_key(row) in self.auto_rules,
         )
+        result["auto"] = [
+            {"key": key, "name": r["name"], "category": r["category"], "count": r["count"]}
+            for key, r in sorted(self.auto_rules.items(), key=lambda item: item[1]["name"].casefold())
+        ]
         with self.lock:
             result["drafts"] = {k: self.reply_drafts[k] for k in result["replies"] if k in self.reply_drafts}
         return result | {
@@ -1433,6 +1445,79 @@ class Workbench:
             self.tidy_choices = self.tidy_choices | chosen
         log.info("tidy up: remembered %d sender choice(s) (local, mailbox unchanged)", len(chosen))
         return {"ok": True, "remembered": len(chosen)}
+
+    def set_auto_archive(self, data) -> dict:
+        """Archive new mail like one loaded message as it arrives, or stop (by message or by rule key)."""
+        on, rule = data.get("on"), data.get("key")
+        if not isinstance(on, bool):
+            raise ValueError("Choose whether to archive automatically")  # noqa: TRY004 - the page gets a 400
+        name = category = ""
+        if rule is None or on:
+            row = next((m for m in self.snapshot()["messages"] if m["id"] == data.get("id")), None)
+            if row is None:
+                raise ValueError("The list changed. Try again")
+            if row["category"] not in tidy.DEFAULTS:
+                raise ValueError("Mail that may need you is never archived automatically")
+            rule, category = self._tidy_key(row), row["category"]
+            if rule is None:
+                raise ValueError("This mail has no sender address to remember")
+            shown, address = parseaddr(row["sender"])
+            name = f"{shown} ({address})" if shown else address
+        elif rule not in self.auto_rules:
+            raise ValueError("This is already off")
+        self.state.set_auto_archive(rule, name, category, on=on)
+        if on:
+            self.state.set_tidy_choices({rule: "archive"})
+        with self.lock:
+            self.auto_rules = self.state.auto_archive()
+            self.tidy_choices = self.state.tidy_choices()
+            self._touch()
+        log.info(
+            "automatic archive turned %s for one sender (%d in all)",
+            "on" if on else "off",
+            len(self.auto_rules),
+        )
+        return {"ok": True}
+
+    def _auto_archive(self) -> None:
+        """Archive what arrived since a rule was turned on, through the outbox like any other Archive.
+        Never starred mail. A rule matches one category, and mail still being sorted has none yet."""
+        rules = self.auto_rules
+        if not rules or self.stop.is_set():
+            return
+        snap = self.snapshot()
+        if snap["folder"] != "inbox":
+            return
+        ready = {
+            a["id"] for a in snap["accounts"]
+            if a["enabled"] and a["status"] == "ready" and a["capabilities"].get("write")
+        }  # fmt: skip
+        due = {}
+        for row in snap["messages"]:
+            if row["account_id"] not in ready or row["starred"]:
+                continue
+            rule = rules.get(self._tidy_key(row))
+            if rule and row["date"] >= rule["since"]:
+                # Not the message key: an IMAP or Microsoft message gets a new one each time it moves.
+                parts = (row["account_id"], str(row["date"]), row["sender"], row["subject"])
+                due[self.state.sender_key("\0".join(parts))] = (row["id"], rule["sender"])
+        claimed = self.state.claim_auto(list(due)) if due else set()
+        moves = [due[mark] for mark in due if mark in claimed]
+        for start in range(0, len(moves), 500):
+            chunk, request_id = dict(moves[start : start + 500]), str(uuid.uuid4())
+            with self.lock:
+                self.auto_jobs[request_id] = chunk
+            log.info("automatic archive: %d message(s)", len(chunk))
+            self.mail_action({"action": "archive", "ids": list(chunk), "request_id": request_id})
+
+    def _count_auto(self, request_id, result) -> None:
+        with self.lock:
+            job = self.auto_jobs.pop(request_id, None)
+        if job:
+            self.state.count_auto([job[key] for key in result["succeeded"] if key in job])
+            with self.lock:
+                self.auto_rules = self.state.auto_archive()
+                self._touch()
 
     def set_drafting(self, on) -> dict:
         if not isinstance(on, bool):

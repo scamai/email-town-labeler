@@ -43,6 +43,7 @@ LOG_API_ROUTES = frozenset(
         "account-cancel",
         "action",
         "attachment",
+        "auto-archive",
         "bundle",
         "draft",
         "draft-delete",
@@ -442,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = manager.set_bundled(data.get("category"), data.get("bundled"))
             elif path == "/api/tidy-remember":
                 result = manager.tidy_remember(data.get("choices"))
+            elif path == "/api/auto-archive":
+                result = manager.set_auto_archive(data)
             elif path == "/api/drafting":
                 result = manager.set_drafting(data.get("on"))
             elif path == "/api/draft-reply":

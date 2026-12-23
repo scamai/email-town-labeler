@@ -50,8 +50,13 @@ DRAFTS = {
 class Mailbox:
     def __init__(self, account):
         self.address = "me@example.test"
+        self.mail = [(*f, NOW - at * 60_000) for at, f in enumerate(FIXTURES)]
         self.folders = {f[0]: "inbox" for f in FIXTURES}
         self.sent = []
+
+    def arrive(self, key, sender, category, subject):
+        self.mail.append((key, sender, category, subject, int(time.time() * 1000) + 1000))
+        self.folders[key] = "inbox"
 
     def capabilities(self):
         return {"send": True, "write": True, "attachments": False, "max_attachment_bytes": 1000, "reason": ""}
@@ -64,16 +69,16 @@ class Mailbox:
                     "subject": subject,
                     "from": f"{sender} <{sender.split()[0].lower()}@example.test>",
                 },
-                "internal_date": NOW - at * 60_000,
+                "internal_date": at,
                 "category": category,
                 "label_ids": ["UNREAD"],
             }
-            for at, (key, sender, category, subject) in enumerate(FIXTURES)
+            for key, sender, category, subject, at in self.mail
             if self.folders[key] == folder
         ][:limit], False
 
     def detail(self, provider_id):
-        sender = next(f[1] for f in FIXTURES if f[0] == provider_id)
+        sender = next(m[1] for m in self.mail if m[0] == provider_id)
         address = f"{sender.split()[0].lower()}@example.test"
         return {
             "body_text": "Synthetic body.",
@@ -160,6 +165,14 @@ def flow(browser, out, engine, theme, width):
         assert set(mailbox.folders.values()) == {"inbox"}, mailbox.folders
         expect(bot).to_contain_text("12 messages")
 
+        # Turn on automatic archiving for one sender, before clearing it out.
+        digest = groups.filter(has_text="Weekly Digest")
+        digest.get_by_label("Archive new ones automatically").check()
+        expect(page.locator(".tidy-section").first).to_contain_text("Newsletters · 0 so far")
+        expect(digest.get_by_label("Archive new ones automatically")).to_be_checked()
+        fits(page)
+        shot("1b-auto")
+
         # Clean up for real: exactly the approved mail moved.
         clean.click()
         wait_for(lambda: where(mailbox, "b") == {"trash"} and where(mailbox, "n") == {"archive"}, "cleanup")
@@ -167,6 +180,15 @@ def flow(browser, out, engine, theme, width):
         assert where(mailbox, "r") == {"inbox"}
         expect(groups).to_have_count(1)
         assert "trash" in manager.state.tidy_choices().values()
+
+        # New mail from that sender leaves by itself; the list says so, and Stop ends it.
+        mailbox.arrive("n9", "Weekly Digest With A Rather Long Sender Name", "newsletters", "Next week")
+        manager.refresh()
+        wait_for(lambda: mailbox.folders["n9"] == "archive", "automatic archive")
+        expect(page.locator(".tidy-section").first).to_contain_text("Newsletters · 1 so far")
+        page.get_by_role("button", name="Stop archiving Newsletters").click()
+        expect(page.locator(".tidy-section").first).not_to_contain_text("so far")
+        assert not manager.state.auto_archive()
 
         # Drafts, only after turning them on.
         page.locator("#tidyDraftingOn").click()

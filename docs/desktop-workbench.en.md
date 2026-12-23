@@ -176,7 +176,10 @@ until it is archived.)
 sender and category with a suggestion: Trash for promotions, Archive for newsletters and updates, Keep for orders
 and travel. Change any of them, then **Clean up** applies them all, with the same 5-second Undo; Trash is your
 provider's Trash. What you choose for a sender is suggested next time, for that category only. Starred mail and
-mail that may need you are never on this list. **Look further back** loads older mail, up to 1,000 messages per
+mail that may need you are never on this list. For a sender you always archive, tick **Archive new ones
+automatically**: its new mail of that category then goes to Archive as it arrives, while Email Town is open with
+the Inbox showing. Mail already there is not touched, a message you move back stays, and nothing is ever trashed
+automatically. These senders are listed under **Archived automatically** with a count and **Stop**. **Look further back** loads older mail, up to 1,000 messages per
 account. **May need a reply** lists Action needed, New sender and Other mail, newest 20 first. Turn on **Draft
 replies with Claude** (needs Claude Code, signed in) to have each one read and a reply drafted: **Edit and send**
 opens it in the editor, with [brackets] where you have to decide. This sends the text of those messages to
@@ -374,7 +377,7 @@ sending persist locally, including attachment bytes, without additional applicat
 and screenshots are part of the local machine's privacy boundary.
 
 The workbench data directory (`data_dir/workbench/`) stores, in `accounts.json`, registry connection settings
-(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories and when each was chosen, sender rules (a keyed hash of each address, never the address), legacy completion flags and revisions, which categories are bundled and pane widths; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
+(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories and when each was chosen, sender rules (a keyed hash of each address, never the address), completion flags (**No reply needed** in Tidy up) and revisions, your Tidy up choices (also hashed), the senders you archive automatically (name, address and category in readable form, so you can find and stop them), which categories are bundled and pane widths; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
 (`mail/mail.sqlite`); operation receipts may include rejected SMTP recipient addresses for recovery. OAuth credentials
 (`accounts/`) and the private launch URL (`launch.json`) are private files; IMAP passwords use the OS vault. Logs exclude mail content.
 Read the full [privacy model](privacy.md).

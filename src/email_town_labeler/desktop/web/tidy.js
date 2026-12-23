@@ -16,6 +16,7 @@
     choices: new Map(), // group -> what was picked here, before it is approved
     drafts: new Map(), // message id -> {state: "waiting" | "ready" | "error", ...}
     drafting: 0,
+    settingAuto: false,
     cleaning: false,
     turningOn: false,
     shown: "",
@@ -232,6 +233,24 @@
       await load();
     }
   }
+  async function setAuto(change, name) {
+    if (local.settingAuto) return;
+    local.settingAuto = true;
+    try {
+      await host.api("/api/auto-archive", { method: "POST", body: JSON.stringify(change) });
+      host.showToast(
+        change.on
+          ? `New mail like this from ${name} will be archived as it arrives`
+          : `New mail from ${name} will stay in your Inbox`,
+      );
+    } catch (error) {
+      host.showToast(error.message);
+    } finally {
+      local.settingAuto = false;
+      local.shown = ""; // a refused change must put the checkbox back
+      await load();
+    }
+  }
   async function lookBack() {
     try {
       await host.api("/api/load-more", { method: "POST", body: "{}" });
@@ -260,6 +279,17 @@
     const subjects = make("p", "tidy-subjects", group.subjects.join(" · "));
     subjects.title = group.subjects.join("\n");
     about.append(line, make("p", "tidy-count", count.join(" · ")), subjects);
+    if (choiceOf(group) === "archive" && group.address) {
+      const always = make("label", "tidy-auto");
+      const box = make("input");
+      box.type = "checkbox";
+      box.toggleAttribute("checked", group.auto);
+      box.dataset.tidyFocus = `${key}:auto`;
+      box.disabled = local.settingAuto || !writable(group.account_id);
+      box.addEventListener("change", () => setAuto({ id: group.key, on: box.checked }, group.name));
+      always.append(box, make("span", "", "Archive new ones automatically"));
+      about.append(always);
+    }
     const picks = make("div", "tidy-picks");
     picks.setAttribute("role", "group");
     picks.setAttribute("aria-label", `${group.name}, ${host.categoryName(group.category)}`);
@@ -267,6 +297,7 @@
       const pick = button(label, `tidy-pick is-${choice}`, `${key}:${choice}`, () => {
         local.choices.set(key, choice);
         render();
+        if (group.auto && choice !== "archive") setAuto({ id: group.key, on: false }, group.name);
       });
       pick.setAttribute("aria-pressed", String(choiceOf(group) === choice));
       pick.disabled = local.cleaning || !writable(group.account_id);
@@ -312,6 +343,24 @@
       list.append(...plan.groups.filter((g) => g.choice !== "keep").concat(kept).map(groupRow));
       section.append(list);
     } else section.append(make("p", "tidy-empty", "Nothing to clear out."));
+    if (plan.auto.length) {
+      const auto = make("div", "tidy-rest");
+      auto.append(
+        make("strong", "", "Archived automatically"),
+        make("p", "field-help", "While Email Town is open, new mail of these kinds goes to Archive. Starred mail stays."),
+      );
+      const list = make("ul", "tidy-rest-list");
+      plan.auto.forEach((rule) => {
+        const item = make("li");
+        const kind = host.categoryName(rule.category);
+        const stop = button("Stop", "text-button", `${rule.key}:stop`, () => setAuto({ key: rule.key, on: false }, rule.name));
+        stop.setAttribute("aria-label", `Stop archiving ${kind} from ${rule.name}`);
+        item.append(make("span", "", `${rule.name} · ${kind} · ${rule.count} so far`), stop);
+        list.append(item);
+      });
+      auto.append(list);
+      section.append(auto);
+    }
     const more = host.state.accounts.some((a) => a.enabled && a.truncated) && host.state.limit < 1000;
     const foot = make("div", "tidy-foot");
     foot.append(make("p", "field-help", `Looking at the newest ${host.state.limit} messages in each account.`));
