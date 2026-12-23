@@ -172,6 +172,16 @@ mail app agrees. It is in **Archive**, category intact, and **Restore** puts it 
 0.1.7 a separate local **Done** only hid mail on this device; mail marked that way shows in the Inbox again
 until it is archived.)
 
+**Tidy up.** The button in the top bar turns the loaded Inbox into two lists. **Clear out** has one line per
+sender and category with a suggestion: Trash for promotions, Archive for newsletters and updates, Keep for orders
+and travel. Change any of them, then **Clean up** applies them all, with the same 5-second Undo; Trash is your
+provider's Trash. What you choose for a sender is suggested next time, for that category only. Starred mail and
+mail that may need you are never on this list. **Look further back** loads older mail, up to 1,000 messages per
+account. **May need a reply** lists Action needed, New sender and Other mail, newest 20 first. Turn on **Draft
+replies with Claude** (needs Claude Code, signed in) to have each one read and a reply drafted: **Edit and send**
+opens it in the editor, with [brackets] where you have to decide. This sends the text of those messages to
+Anthropic; see [Privacy](privacy.md#reply-drafts-by-claude).
+
 **Bundles.** In the Inbox, Newsletters, Promotions, Updates, Orders & bills and Travel each collapse into one
 row, placed where its newest message would be, with how many messages and how many unread, and the first
 senders. Action needed, New sender and Other mail always stay as their own rows. Click a bundle to open its

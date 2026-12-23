@@ -76,6 +76,9 @@
               <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" />
             </svg>
           </button>
+          <button class="button button-secondary" id="tidyButton" type="button" aria-expanded="false" aria-controls="tidyPane">
+            Tidy up
+          </button>
           <button
             class="button button-primary"
             id="composeButton" title="New message (C)" aria-keyshortcuts="C"
@@ -429,6 +432,13 @@
           </article>
         </section>
       </div>
+      <section class="tidy-pane" id="tidyPane" aria-labelledby="tidyTitle" hidden>
+        <div class="tidy-top">
+          <h2 id="tidyTitle">Tidy up</h2>
+          <button class="button button-quiet button-small" id="tidyClose" type="button">Back to mail</button>
+        </div>
+        <div class="tidy-body" id="tidyBody"></div>
+      </section>
       <footer class="app-footer">
         <span id="footerStatus">Classified on your device</span
         ><button class="text-button" id="restartButton" type="button" hidden>
@@ -851,5 +861,6 @@
     <script src="reader.js" defer></script>
     <script src="shortcuts.js" defer></script>
     <script src="panes.js" defer></script>
+    <script src="tidy.js" defer></script>
   </body>
 </html>

@@ -244,7 +244,7 @@
     local.dirty = false;
     els.compose.close();
   }
-  function openCompose(mode = "compose", detail = null) {
+  function openCompose(mode = "compose", detail = null, draft = "") {
     if (local.busy) return;
     resetCompose();
     if (mode !== "compose" && detail) {
@@ -288,7 +288,7 @@
         els.subject.value = /^Re:/i.test(detail.subject)
           ? detail.subject
           : `Re: ${detail.subject}`;
-        els.body.value = `\n\nOn ${new Date(detail.date).toLocaleString()}, ${headers.from || detail.sender} wrote:\n> ${text(detail.body).split("\n").join("\n> ")}`;
+        els.body.value = `${draft}\n\nOn ${new Date(detail.date).toLocaleString()}, ${headers.from || detail.sender} wrote:\n> ${text(detail.body).split("\n").join("\n> ")}`;
         local.replyTo = detail.id;
       }
       local.dirty = true;
@@ -353,11 +353,12 @@
   }
   // The editor closes as soon as a send is accepted; a send that fails or cannot be confirmed reopens
   // its draft with the reason, so the words are never lost behind a toast.
-  async function applySendResult(job, draftId) {
+  async function applySendResult(job, draftId, replyTo = null) {
     if (job.status === "cancelled") return; // Undo already reopened the draft
     if (job.status === "complete") {
       notePending(null);
       host.showToast(job.message || "Sent");
+      window.dispatchEvent(new CustomEvent("email-town-sent", { detail: { replyTo } }));
       await host.loadState();
       return;
     }
@@ -417,7 +418,7 @@
         );
       local.busy = false;
       updateControls();
-      await applySendResult(await pollJob(result.job_id), draftId);
+      await applySendResult(await pollJob(result.job_id), draftId, data.reply_to_id);
     } catch (error) {
       const message = saved
         ? `${error.message}\nDraft saved. Check the send result and Sent before retrying.`
@@ -1038,6 +1039,11 @@
   host.mailBusy = () => local.busy || Boolean(local.posting);
   // Shortcuts and section actions use the toolbar's permissions, confirmation and outbox.
   host.mailAction = (action, ids, via = "key", section) => mailAction(action, ids, via, section);
-  window.EmailTownMail = { render };
+  window.EmailTownMail = {
+    render,
+    pollJob,
+    jobMessage,
+    openReply: (detail, draft) => openCompose("reply", detail, draft),
+  };
   render();
 })();

@@ -7,6 +7,16 @@ contain breaking changes; they are called out.
 
 ## [Unreleased]
 
+### Added
+
+- **Tidy up: clear out the Inbox and answer what matters, in one place.** The new **Tidy up** button groups loaded
+  Inbox mail by sender with Trash, Archive or Keep already suggested; one click applies it, with the usual 5-second
+  Undo, and your choice for each sender and category is suggested next time. Beside it are the messages that may
+  need a reply. Nothing is moved or sent until you approve it.
+- **Reply drafts by Claude (off by default).** If you turn it on in Tidy up, the Claude Code installed on your
+  computer writes a first draft for up to 20 of those messages at a time. **This sends their text to Anthropic under
+  your own account**; see [docs/privacy.md](docs/privacy.md#reply-drafts-by-claude).
+
 ### Changed
 
 - **Learning follows what a label means to you now, not what it meant once.** What counts as newsletters or
