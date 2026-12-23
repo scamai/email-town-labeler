@@ -46,6 +46,8 @@ LOG_API_ROUTES = frozenset(
         "bundle",
         "draft",
         "draft-delete",
+        "draft-reply",
+        "drafting",
         "drafts",
         "folder",
         "google-client",
@@ -66,6 +68,8 @@ LOG_API_ROUTES = frozenset(
         "setup",
         "shutdown",
         "undo",
+        "tidy",
+        "tidy-remember",
     ]
 )
 log = logging.getLogger("email_town_labeler.desktop.http")
@@ -225,6 +229,7 @@ class Handler(BaseHTTPRequestHandler):
             "/mail.js": ("mail.js", "text/javascript; charset=utf-8"),
             "/images.js": ("images.js", "text/javascript; charset=utf-8"),
             "/htmlview.js": ("htmlview.js", "text/javascript; charset=utf-8"),
+            "/tidy.js": ("tidy.js", "text/javascript; charset=utf-8"),
             "/panes.js": ("panes.js", "text/javascript; charset=utf-8"),
             "/shortcuts.js": ("shortcuts.js", "text/javascript; charset=utf-8"),
             "/selection.js": ("selection.js", "text/javascript; charset=utf-8"),
@@ -271,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._response(
                     200, self.server.manager.mail_store.receipt(parse_qs(parsed.query).get("id", [""])[0])
                 )
+            elif parsed.path == "/api/tidy":
+                self._response(200, self.server.manager.tidy())
             elif parsed.path == "/api/setup":
                 self._response(200, setup_info(self.server.manager.paths))
             elif parsed.path == "/api/drafts":
@@ -433,6 +440,12 @@ class Handler(BaseHTTPRequestHandler):
                 result = manager.set_panes(data.get("widths"))
             elif path == "/api/bundle":
                 result = manager.set_bundled(data.get("category"), data.get("bundled"))
+            elif path == "/api/tidy-remember":
+                result = manager.tidy_remember(data.get("choices"))
+            elif path == "/api/drafting":
+                result = manager.set_drafting(data.get("on"))
+            elif path == "/api/draft-reply":
+                result = manager.draft_reply(data.get("id"), again=data.get("again") is True)
             elif path == "/api/undo":
                 result = manager.undo(data.get("token", ""))
             elif path == "/api/account":

@@ -20,6 +20,7 @@ from ..models import catalog
 from ..models.worker import load_service_model
 from ..policy import POLICY_VERSION, decide
 from ..taxonomy import LABEL_CLASSES
+from . import drafting, tidy
 from .accounts import Accounts, display_name, imap_settings, password_store
 from .cache import ListCache
 from .htmlview import MAX_HTML, remote_count, sanitize
@@ -137,6 +138,9 @@ class Workbench:
         self.prefs = self.state.prefs()
         self.sender_rules = self.state.sender_rules()  # sender key -> category
         self.sender_keys: dict[str, str | None] = {}  # From header -> sender key (None: no address)
+        self.tidy_choices = self.state.tidy_choices()  # keyed hash of sender and category -> choice
+        self.reply_drafts: OrderedDict[str, dict] = OrderedDict()  # message key -> draft; memory only
+        self.draft_slots = threading.BoundedSemaphore(3)
         self.cache = ListCache(root / "cache.sqlite")
         self.mail_store = MailStore(root / "mail")
         self.mail_slots = threading.BoundedSemaphore(3)  # sends; bulk mail actions queue in the outbox
@@ -1387,6 +1391,93 @@ class Workbench:
             if len(self.sender_keys) > 20000:
                 self.sender_keys.clear()
         return self.sender_keys[header]
+
+    # ─── Tidy up: suggestions to approve, and reply drafts (desktop/tidy.py, desktop/drafting.py) ───
+
+    def _tidy_key(self, row) -> str | None:
+        address = parseaddr(row.get("sender", ""))[1]
+        return self.state.sender_key(address + "\0" + row["category"]) if "@" in address else None
+
+    def tidy(self) -> dict:
+        snap = self.snapshot()
+        inbox = snap["folder"] == "inbox"
+        choices = self.tidy_choices
+        result = tidy.plan(
+            snap["messages"] if inbox else [],
+            (lambda row: choices.get(self._tidy_key(row))) if choices else (lambda _row: None),
+        )
+        with self.lock:
+            result["drafts"] = {k: self.reply_drafts[k] for k in result["replies"] if k in self.reply_drafts}
+        return result | {
+            "folder": snap["folder"],
+            "drafting": {"on": self.prefs["drafting"], "available": drafting.find_claude() is not None},
+        }
+
+    def tidy_remember(self, items) -> dict:
+        """Keep what was chosen for each group, so the next Tidy up suggests it. Changes no mail."""
+        if not isinstance(items, list) or not 1 <= len(items) <= 1000:
+            raise ValueError("Choose what to do with 1–1000 senders")
+        rows, chosen = {m["id"]: m for m in self.snapshot()["messages"]}, {}
+        for item in items:
+            choice = item.get("choice") if isinstance(item, dict) else None
+            if choice not in tidy.CHOICES:
+                raise ValueError("Choose Trash, Archive or Keep")
+            row = rows.get(item.get("id")) if isinstance(item.get("id"), str) else None
+            if row is None or row["category"] not in tidy.DEFAULTS:
+                continue  # it left the Inbox or changed category meanwhile: nothing to remember
+            key = self._tidy_key(row)
+            if key:
+                chosen[key] = choice
+        self.state.set_tidy_choices(chosen)
+        with self.lock:
+            self.tidy_choices = self.tidy_choices | chosen
+        log.info("tidy up: remembered %d sender choice(s) (local, mailbox unchanged)", len(chosen))
+        return {"ok": True, "remembered": len(chosen)}
+
+    def set_drafting(self, on) -> dict:
+        if not isinstance(on, bool):
+            raise ValueError("Choose whether Claude may draft replies")  # noqa: TRY004 - the page gets a 400
+        if on and drafting.find_claude() is None:
+            raise ValueError("Claude Code was not found on this computer")
+        with self.lock:
+            self.prefs = self.prefs | self.state.set_drafting(on)
+            if not on:
+                self.reply_drafts.clear()
+            self._touch()
+        log.info("reply drafts by Claude: %s", "on" if on else "off")
+        return {"ok": True, "drafting": on}
+
+    def draft_reply(self, key, *, again=False) -> dict:
+        """A reply draft for one loaded message. Saved nowhere and sent to nobody but Claude."""
+        if not isinstance(key, str):
+            raise ValueError("Choose a message")  # noqa: TRY004 - the page gets a 400
+        if not self.prefs["drafting"]:
+            raise ValueError("Turn on reply drafts first")
+        with self.lock:
+            if not again and key in self.reply_drafts:
+                return self.reply_drafts[key]
+        message = self.detail(key)
+        started = time.perf_counter()
+        with self.draft_slots:
+            if self.stop.is_set() or not self.prefs["drafting"]:  # turned off while this one waited
+                raise ValueError("Reply drafts are off")
+            try:
+                result = drafting.write(message | {"body_text": message["body"]})
+            except drafting.DraftingError:
+                log.warning("reply draft %s failed after %.0f s", short(key), time.perf_counter() - started)
+                raise
+        with self.lock:
+            if self.prefs["drafting"]:
+                self.reply_drafts[key] = result
+                while len(self.reply_drafts) > 100:
+                    self.reply_drafts.popitem(last=False)
+        log.info(
+            "reply draft %s: %s in %.1f s",
+            short(key),
+            "drafted" if result["needs_reply"] else "no reply needed",
+            time.perf_counter() - started,
+        )
+        return result
 
     def set_bundled(self, category, bundled) -> dict:
         """Collapse a category into one Inbox row, or list its messages one by one again (this device only)."""

@@ -1783,6 +1783,7 @@
     }
     renderSyncStatus();
     if (changed) {
+      window.EmailTownTidy?.changed();
       renderScope();
       renderJobs();
     } else if (recovering) {
@@ -2347,6 +2348,8 @@
     showActionToast,
     openMessage,
     accountById,
+    categoryName: (id) => categoryById(id)?.name || id,
+    senderName: (value) => senderParts(value).name || text(value),
     renderList,
     renderScope,
     ensureListFocus,

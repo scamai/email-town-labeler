@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..taxonomy import LABEL_CLASSES, NEW_SENDER, UNKNOWN
+from .tidy import CHOICES
 
 # Categories that can collapse into one Inbox row ("bundle"). Mail that may need you (action needed, new
 # senders, people) always stays as its own rows. All five bundle by default, as in Inbox by Gmail.
@@ -44,6 +45,10 @@ class LocalState:
             # Sender rules: a keyed hash of the address (never the address) -> the category for its mail.
             db.execute(
                 "CREATE TABLE IF NOT EXISTS sender_rules (sender TEXT PRIMARY KEY, category TEXT NOT NULL)"
+            )
+            # Tidy up: what you chose for one sender's mail of one category (a keyed hash of both).
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS tidy_choices (sender TEXT PRIMARY KEY, choice TEXT NOT NULL)"
             )
         path.chmod(0o600)
 
@@ -132,6 +137,8 @@ class LocalState:
             "bundled": [c for c in BUNDLEABLE if c in bundled]
             if isinstance(bundled, list)
             else list(BUNDLEABLE),
+            # Reply drafts by Claude send mail text off this device: only an explicit "on" counts.
+            "drafting": self._saved("drafting") is True,
             # Only widths inside the limits; anything else means "the default" to the page.
             "panes": {
                 name: panes[name]
@@ -156,6 +163,10 @@ class LocalState:
             merged = self.prefs()["panes"] | clean
             self._save("panes", merged)
         return {"panes": merged}
+
+    def set_drafting(self, on: bool) -> dict:
+        self._save("drafting", on is True)
+        return {"drafting": on is True}
 
     def set_bundled(self, category: str, bundled: bool) -> dict:
         """Bundle a category in the Inbox or show its messages one by one again."""
@@ -210,6 +221,21 @@ class LocalState:
                         (key, category),
                     )
             return previous
+
+    def tidy_choices(self) -> dict[str, str]:
+        with self.lock, self._connect() as db:
+            rows = db.execute("SELECT sender, choice FROM tidy_choices").fetchall()
+        return {row["sender"]: row["choice"] for row in rows if row["choice"] in CHOICES}
+
+    def set_tidy_choices(self, choices: dict[str, str]) -> None:
+        if any(choice not in CHOICES for choice in choices.values()):
+            raise ValueError("Choose Trash, Archive or Keep")
+        with self.lock, self._connect() as db:
+            db.executemany(
+                "INSERT INTO tidy_choices(sender, choice) VALUES (?, ?) "
+                "ON CONFLICT(sender) DO UPDATE SET choice=excluded.choice",
+                list(choices.items()),
+            )
 
     def restore_sender_rules(self, previous: list[tuple[str, str | None]]) -> None:
         with self.lock, self._connect() as db:
