@@ -138,6 +138,7 @@ the Docker image's default command and health check never check. Turn it off wit
 also skips it ([details](docs/privacy.md#update-check)).
 
 The [desktop workbench](docs/desktop-workbench.en.md) additionally sends and manages mail when you request it.
+If you connect an [AI agent](docs/agents.md) to it, what the agent reads goes to that agent's model provider.
 Its local drafts store message bodies and attachments; trash and send actions affect the original mailbox.
 
 **How to undo classification:** `email-town-labeler undo` removes every label it ever added, and
@@ -256,6 +257,7 @@ have logged in.
 | 🔴 | Instant push instead of 60-second polling | not built |
 | 🟡 | Desktop workbench: explicit mail actions, drafts, folders and attachments | [workbench guide](docs/desktop-workbench.en.md) |
 | 🟡 | Desktop workbench reads and manages Outlook / Microsoft 365 (Graph) and IMAP mailboxes (iCloud, Yahoo, Fastmail…) next to Gmail | [connect accounts](docs/desktop-workbench.en.md#connect-accounts) |
+| 🟡 | Let an AI agent (Claude Code, Codex…) list, read or organize mail in the workbench, with your choice of access; never sends or deletes. Not in v0.1.7 | [AI agents](docs/agents.md) |
 | 🟡 | Email Town desktop app (no Python needed); macOS signed and notarized, Windows/Linux unsigned for now | [download](docs/desktop-workbench.en.md#download-the-app) |
 
 ---
@@ -270,6 +272,7 @@ Everything below is the technical detail, folded so the page stays short. Open w
 | Command | What it does |
 |---|---|
 | `email-town-labeler desktop [--background] [--stop] [--no-browser]` | Open the local multi-account mail workbench in your browser ([guide](docs/desktop-workbench.en.md)) |
+| `email-town-labeler mcp [--allow list\|read\|organize]` | Let an AI agent use the open workbench, over MCP ([guide](docs/agents.md)). Not in v0.1.7 |
 | `email-town-labeler setup` | Guided first-time setup: client secret, login, model, dry run, optional service install |
 | `email-town-labeler login [--headless]` | (Re)authorize Gmail access. `--headless` for machines without a browser |
 | `email-town-labeler run` | Run the labeler in the foreground, polling every `poll_seconds` |
@@ -614,6 +617,7 @@ per-project limits ([numbers](docs/google-cloud-setup.md#quota)).
 | use or build a different model | [Models](docs/models.md) · [model card](docs/model-cards/town-modernbert.md) |
 | fix something that isn't working | [Troubleshooting](docs/troubleshooting.md) |
 | use the desktop mail workbench | [Workbench guide](docs/desktop-workbench.en.md) · [本机工作台](docs/desktop-workbench.md) |
+| let Claude Code, Codex or another AI agent work with my mail | [AI agents](docs/agents.md) |
 | understand or contribute to the code | [Architecture](docs/architecture.md) · [Design spec](docs/design-spec.md) |
 | see where the app icon comes from, or change it | [Brand](docs/brand.md) |
 

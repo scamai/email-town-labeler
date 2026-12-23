@@ -7,14 +7,15 @@ Run:  python scripts/smoke_app.py -- "dist/Email Town.app/Contents/MacOS/Email T
 It always uses a new empty EMAIL_TOWN_LABELER_HOME (never your mailbox data), and checks, in order:
   1. the server in launch.json answers /api/proof with the HMAC of its launch token, and the UI loads;
   2. a second start reuses that server (same pid in launch.json) and opens its own window;
-  3. --screenshot PATH (macOS): captures the app's window (needs Screen Recording permission);
-  4. an authenticated shutdown (`desktop --stop`'s request) closes the window and ends the app (exit 0);
-  5. no process of the app is left, model worker included.
+  3. an AI agent's stdio session (`--mcp`) answers and lists the empty inbox;
+  4. --screenshot PATH (macOS): captures the app's window (needs Screen Recording permission);
+  5. an authenticated shutdown (`desktop --stop`'s request) closes the window and ends the app (exit 0);
+  6. no process of the app is left, model worker included.
 With a built app it first runs `--self-check` (imports, web assets, CA store, frozen model worker).
 Exit 0 only if every step passed. No mail, account or credential is involved.
 
 --self-check-only runs that self-check and stops: for a Mac with no GUI login session (a CI runner in a
-Background session), where AppKit has no screen and the window, and so steps 1-5, cannot run.
+Background session), where AppKit has no screen and the window, and so steps 1-6, cannot run.
 """
 
 from __future__ import annotations
@@ -110,6 +111,27 @@ def shutdown(active: dict) -> int:
         return response.status
     finally:
         conn.close()
+
+
+def agent_session(app: list[str], env: dict) -> str:
+    """What an MCP client gets from `<app> --mcp`: "ok", or what went wrong. The packaged Windows app has no
+    console, so its stdin/stdout only work if the app takes them from the pipes itself."""
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_messages"}},
+    ]
+    sent = "".join(json.dumps(r) + "\n" for r in requests).encode()
+    try:
+        done = subprocess.run(
+            [*app, "--mcp"], input=sent, env=env, capture_output=True, timeout=60, check=False
+        )
+        first, second = (json.loads(line)["result"] for line in done.stdout.splitlines())
+        listed = json.loads(second["content"][0]["text"])
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        return f"{type(e).__name__}: {e}"[:300]
+    if first["serverInfo"]["name"] != "email-town" or listed["messages"] or done.returncode:
+        return f"unexpected answer, exit code {done.returncode}"
+    return "ok"
 
 
 def processes(marker: str) -> list[str]:
@@ -214,6 +236,9 @@ def main() -> int:
         passed &= step(second.poll() is None and same, "a second start reuses the running server")
         second.terminate()
         second.wait(timeout=10)
+
+        answer = agent_session(args.app, env)
+        passed &= step(answer == "ok", f"an agent's --mcp session lists the inbox ({answer})")
 
         if sys.platform == "darwin":
             window = wait_for(lambda: window_of(first.pid), 10)

@@ -40,6 +40,9 @@ class LocalState:
             # learning counts recent choices more, since what a category means to you drifts.
             if "category_ts" not in {r["name"] for r in db.execute("PRAGMA table_info(workflow)")}:
                 db.execute("ALTER TABLE workflow ADD COLUMN category_ts REAL")
+            # Who chose the category: NULL is you, "agent" an AI agent (agent.py). Learning ignores an agent's.
+            if "chosen_by" not in {r["name"] for r in db.execute("PRAGMA table_info(workflow)")}:
+                db.execute("ALTER TABLE workflow ADD COLUMN chosen_by TEXT")
             db.execute("CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             # Sender rules: a keyed hash of the address (never the address) -> the category for its mail.
             db.execute(
@@ -70,7 +73,9 @@ class LocalState:
                     result[row["id"]] = dict(row)
             return result
 
-    def edit(self, keys: list[str], action: str, category: str | None = None) -> list[dict]:
+    def edit(
+        self, keys: list[str], action: str, category: str | None = None, *, by: str | None = None
+    ) -> list[dict]:
         if action not in ("done", "reopen", "category"):
             raise ValueError("Unknown action")
         if action == "category" and category not in LABEL_CLASSES:
@@ -83,8 +88,8 @@ class LocalState:
                 before.append(old)
                 if action == "category":
                     db.execute(
-                        "UPDATE workflow SET category=?,category_ts=?,revision=revision+1 WHERE id=?",
-                        (category, now, key),
+                        "UPDATE workflow SET category=?,category_ts=?,chosen_by=?,revision=revision+1 WHERE id=?",
+                        (category, now, by, key),
                     )
                 else:
                     db.execute(
@@ -105,8 +110,9 @@ class LocalState:
                     )
             for old in before:
                 db.execute(
-                    "UPDATE workflow SET done=?,category=?,category_ts=?,revision=revision+1 WHERE id=?",
-                    (old["done"], old["category"], old.get("category_ts"), old["id"]),
+                    "UPDATE workflow SET done=?,category=?,category_ts=?,chosen_by=?,revision=revision+1 "
+                    "WHERE id=?",
+                    (old["done"], old["category"], old.get("category_ts"), old.get("chosen_by"), old["id"]),
                 )
 
     # ─── Preferences: per-device choices that are not about any one message ───

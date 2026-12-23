@@ -1297,6 +1297,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     s.set_defaults(fn=run_desktop)
 
+    from .desktop import agent
+
+    s = sub.add_parser("mcp", help="let an AI agent use the open workbench (Model Context Protocol, stdio)")
+    agent.add_arguments(s)
+    s.set_defaults(fn=agent.run)
+
     s = sub.add_parser("setup", help="guided first-time setup")
     s.add_argument("--client-secret", metavar="PATH", help="OAuth client JSON downloaded from Google Cloud")
     s.add_argument("--headless", action="store_true", help="sign in without a local browser (paste a URL)")

@@ -17,7 +17,8 @@ def test_state_persists_only_workflow_fields_and_undo_is_atomic(tmp_path: Path):
     first = message_key("a", "1")
     second = message_key("b", "1")
     before = state.edit([first, second], "done")
-    assert all(set(row) == {"id", "done", "category", "category_ts", "revision"} for row in before)
+    fields = {"id", "done", "category", "category_ts", "chosen_by", "revision"}
+    assert all(set(row) == fields for row in before)
     assert state.read([first, second])[first]["done"] == 1
 
     state.edit([first], "category", "orders")

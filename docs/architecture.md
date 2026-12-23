@@ -7,7 +7,7 @@ A short tour for contributors. The contracts between modules are specified in
 
 ```mermaid
 flowchart TB
-  cli["cli.py<br/>setup, login, run, once, backfill, status, undo,<br/>labels, triage, model, learn, personalize,<br/>contacts, service, doctor, gcp-setup, desktop"]
+  cli["cli.py<br/>setup, login, run, once, backfill, status, undo,<br/>labels, triage, model, learn, personalize,<br/>contacts, service, doctor, gcp-setup, desktop, mcp"]
   cli --> eng["engine.py<br/>Engine"]
   eng --> gc["gmail/client.py<br/>GmailClient (retries, batching)"]
   eng --> lm["gmail/labels.py<br/>LabelMap (class <-> label id)"]
@@ -124,6 +124,16 @@ flag, decision time, arrival time), feedback (id, predicted, corrected, time), t
 (id, class, time) and contacts (lower-cased addresses you have sent mail to, first-sent time).
 Nothing in it is mail content; the only addresses are your own and your contacts'
 ([privacy.md](privacy.md#what-is-stored-on-disk)).
+
+## Agent access
+
+`desktop/agent.py` is an MCP server over stdio, started by an agent's client (`email-town-labeler mcp`, or the app's
+binary with `--mcp`). It is a client of the running workbench: it finds it as the launcher does (`launch.json`, checked
+by HMAC) and calls the same loopback API as the page, so there is one owner of the mailbox connections, queue and
+receipts. `TOOLS` holds each tool's access level and JSON Schema; `check` validates input against that same schema.
+Category changes carry `by: "agent"`: the workbench then keeps your own choices and sender rules, and learning skips
+those messages. It speaks both the 2026-07-28 per-request protocol and the older `initialize` handshake.
+[User guide](agents.md).
 
 ## Background service
 

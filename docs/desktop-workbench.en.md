@@ -4,7 +4,7 @@ English · [简体中文](desktop-workbench.md)
 
 # On-device unified mail workbench
 
-[Download the app](#download-the-app) · [Open from source](#open-from-source) · [Connect accounts](#connect-accounts) · [Process mail](#process-mail) · [Keyboard shortcuts](#keyboard-shortcuts) · [Appearance](#appearance) · [Privacy](#privacy) · [Recovery and verification](#recovery-and-verification)
+[Download the app](#download-the-app) · [Open from source](#open-from-source) · [Connect accounts](#connect-accounts) · [Process mail](#process-mail) · [Keyboard shortcuts](#keyboard-shortcuts) · [Appearance](#appearance) · [AI agents](#ai-agents) · [Privacy](#privacy) · [Recovery and verification](#recovery-and-verification)
 
 The workbench combines explicitly authorized mailboxes into one local list, with Inbox, Sent, Archive and
 Trash views, common categories and search. It supports explicit send/reply/forward,
@@ -348,6 +348,11 @@ The binary assets are included in the package; ordinary users do not need image 
 the app. The same `app-icon.icns` is the [desktop app](#download-the-app)'s icon. The source-checkout launcher is not
 signed; the released macOS app is signed and notarized.
 
+## AI agents
+
+Claude Code, Codex and other MCP clients can list, read or organize the mail open here, as far as you allow; they
+cannot send or delete. What they read goes to their model provider. [Set it up](agents.md).
+
 ## Privacy
 
 The UI explicitly extends the old CLI's IDs/counts-only output rule: subjects, senders and bodies appear in
@@ -364,7 +369,7 @@ sending persist locally, including attachment bytes, without additional applicat
 and screenshots are part of the local machine's privacy boundary.
 
 The workbench data directory (`data_dir/workbench/`) stores, in `accounts.json`, registry connection settings
-(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories and when each was chosen, sender rules (a keyed hash of each address, never the address), legacy completion flags and revisions, which categories are bundled and pane widths; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
+(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories and when and by whom (you or an AI agent) each was chosen, sender rules (a keyed hash of each address, never the address), legacy completion flags and revisions, which categories are bundled and pane widths; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
 (`mail/mail.sqlite`); operation receipts may include rejected SMTP recipient addresses for recovery. OAuth credentials
 (`accounts/`) and the private launch URL (`launch.json`) are private files; IMAP passwords use the OS vault. Logs exclude mail content.
 Read the full [privacy model](privacy.md).
