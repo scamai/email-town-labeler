@@ -1656,6 +1656,15 @@ dialog::backdrop {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tidy-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
 .tidy-picks {
   display: flex;
   flex-shrink: 0;
@@ -1737,6 +1746,7 @@ dialog::backdrop {
 }
 .tidy-rest {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 8px;
   font-size: 13px;

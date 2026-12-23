@@ -28,12 +28,12 @@ def _person(header: str) -> tuple[str, str]:
     return (name.strip() or address or "Unknown sender"), address.lower()
 
 
-def plan(messages: list[dict], choice_for) -> dict:
+def plan(messages: list[dict], choice_for, is_auto=lambda _row: False) -> dict:
     """`messages`: snapshot rows of the open Inbox. `choice_for(row)`: what you chose before for mail of this
     category from this sender, or None. By category too: a shop's receipts are not its adverts.
 
     A starred message is never offered: a star says "I want this one". A message still waiting for its
-    category is only counted.
+    category is only counted. `is_auto(row)`: new mail like this is already archived automatically.
     """
     groups: dict[tuple, dict] = {}
     replies, waiting = [], 0
@@ -61,6 +61,7 @@ def plan(messages: list[dict], choice_for) -> dict:
                 "category": category,
                 "choice": chosen or DEFAULTS[category],
                 "remembered": chosen is not None,
+                "auto": is_auto(row),
                 "subjects": [],
                 "unread": 0,
                 "ids": [],

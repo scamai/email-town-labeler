@@ -13,6 +13,10 @@ contain breaking changes; they are called out.
   Inbox mail by sender with Trash, Archive or Keep already suggested; one click applies it, with the usual 5-second
   Undo, and your choice for each sender and category is suggested next time. Beside it are the messages that may
   need a reply. Nothing is moved or sent until you approve it.
+- **Archive new ones automatically, per sender (off by default).** In Tidy up, tick this for a sender whose mail
+  you always archive: from then on its new mail of that category goes to Archive as it arrives, while Email Town is
+  open. Never to Trash, never starred mail or mail that may need you, and a message you move back stays. Every
+  such sender is listed in Tidy up with a count and **Stop**.
 - **Reply drafts by Claude (off by default).** If you turn it on in Tidy up, the Claude Code installed on your
   computer writes a first draft for up to 20 of those messages at a time. **This sends their text to Anthropic under
   your own account**; see [docs/privacy.md](docs/privacy.md#reply-drafts-by-claude).

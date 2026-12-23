@@ -412,7 +412,9 @@ rejected. A restart makes unfinished receipts unknown rather than replaying them
 an explicit account ID; replies must use the originating account. SMTP recipient-level partial
 results preserve drafts; successful cleanup atomically compares the latest saved draft.
 
-Mailbox actions are explicit read/unread, star/unstar, archive, trash and restore. No permanent
+Mailbox actions are explicit read/unread, star/unstar, archive, trash and restore. One is automatic:
+archiving new mail of one sender and category after the user turns that on in Tidy up, at most once per
+message and never starred mail or a category that may need the user. No permanent
 delete endpoint exists. IMAP uses server-advertised special-use folders and UID MOVE with
 UIDVALIDITY checks; servers without safe MOVE are rejected rather than using global EXPUNGE.
 Gmail writes use a one-shot fixed-origin HTTPS transport because httplib2 can replay POSTs
