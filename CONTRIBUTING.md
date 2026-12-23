@@ -10,6 +10,8 @@ By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 The local `desktop` UI intentionally displays private mail in authenticated local browser memory.
 Only explicitly saved desktop drafts may persist message bodies and attachments in the private local draft store. Do not include real content in fixtures/screenshots or print it in logs. Use synthetic
 accounts with `demo=True` for UI tests. This exception does not change CLI/log privacy rules.
+`mcp` is the other exception: its stdout carries mail to the agent the user connected, within the level they chose;
+its stderr and errors follow the log rules.
 See [the workbench privacy boundary](docs/privacy.md#local-desktop-workbench).
 
 email-town-labeler exists to keep mail private. Contributors are held to the same standard as the
@@ -103,7 +105,7 @@ build its real opener). A test of the update check turns it on itself with a fak
 - Cross-platform: `pathlib`, `platformdirs`, no shell-isms; OS-specific code only in
   `service.py` (and the per-platform lock in `lock.py`).
 - Core dependencies stay small. ML libraries go into extras and are imported lazily.
-- The automatic classifier never touches labels outside its prefix and never sends, archives, deletes or marks mail read. Explicit desktop mail operations may do these actions on selected messages and authorized accounts. Do not add automatic send/delete rules, permanent deletion, broad IMAP expunge, or automatic retries of uncertain sends.
+- The automatic classifier never touches labels outside its prefix and never sends, archives, deletes or marks mail read. Explicit desktop mail operations may do these actions on selected messages and authorized accounts. An AI agent (`desktop/agent.py`) may do what the user's chosen level allows, never send, trash or delete. Do not add automatic send/delete rules, permanent deletion, broad IMAP expunge, or automatic retries of uncertain sends.
 - `features.email_text` is the model input contract. Changing it changes every model's input:
   it needs a strong reason and a note in CHANGELOG.md.
 - Add a CHANGELOG.md entry under "Unreleased" for user-visible changes.

@@ -171,3 +171,28 @@ def test_a_category_counts_from_when_you_chose_it(tmp_path):
     assert r[old] > 0.99  # chosen just now, not a year old
     assert r[fresh] < 0.1  # kept for a year: it has faded (confirm dated by the decision)
     workbench.close()
+
+
+def test_an_agents_categories_do_not_teach_the_model(tmp_path):
+    """The same choices as the first test, made by an AI agent: no corrections, and no confirmations either."""
+    workbench, aid = _workbench(tmp_path, ASKS + NOTICES)
+    for ids, category in ((ASKS[:24], "action_needed"), (NOTICES[:10], "updates")):
+        workbench.action(
+            {
+                "ids": [message_key(aid, i) for i in ids],
+                "action": "category",
+                "category": category,
+                "by": "agent",
+            }
+        )
+    rows = workbench.learner.signals.learning_rows(workbench.model_ref)
+    assert len(rows) == len(ASKS + NOTICES) - 34 and not any(r.get("fb") for r in rows)
+    workbench._learn()
+    assert workbench.learner.head is None
+    # Chosen by you afterwards, they count.
+    workbench.action(
+        {"ids": [message_key(aid, i) for i in ASKS[:24]], "action": "category", "category": "action_needed"}
+    )
+    rows = workbench.learner.signals.learning_rows(workbench.model_ref)
+    assert sum(bool(r.get("fb")) for r in rows) == 24
+    workbench.close()

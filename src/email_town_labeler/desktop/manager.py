@@ -380,8 +380,10 @@ class Workbench:
                 if rule:
                     row["sender_rule"] = rule  # the dialog shows the rule even where a message choice wins
                 chosen, source = (saved["category"], "manual") if saved.get("category") else (rule, "sender")
+                if saved.get("category") and saved.get("chosen_by"):
+                    source = saved["chosen_by"]
                 if chosen:
-                    if row.get("source") in ("model", "mailbox"):
+                    if row.get("source") in ("model", "mailbox") and source != "agent":
                         # What classification chose before the user's choice: the sidebar's "wrong" count.
                         row["auto_category"] = row["category"]
                     row["category"], row["source"] = chosen, source
@@ -939,7 +941,7 @@ class Workbench:
         saved = self.state.read([key]).get(key, {})
         item["done"] = bool(saved.get("done"))
         if saved.get("category"):
-            item.update(category=saved["category"], source="manual")
+            item.update(category=saved["category"], source=saved.get("chosen_by") or "manual")
         return {**item, **cached}
 
     def html_view(self, key: str, remote: bool, image_base: str) -> tuple[str, int]:
@@ -1080,7 +1082,13 @@ class Workbench:
                     raise ValueError("A selected account is paused or needs mail-management permission")
         if not self.mail_store.reserve(request_id, payload):
             return {"job_id": request_id}
-        log.info("mail action %s queued: %d message(s) %s", action, len(ids), shorts(ids))
+        log.info(
+            "mail action %s queued%s: %d message(s) %s",
+            action,
+            " by an agent" if data.get("by") == "agent" else "",
+            len(ids),
+            shorts(ids),
+        )
         self._enqueue(request_id, action, selected)
         return {"job_id": request_id}
 
@@ -1414,6 +1422,19 @@ class Workbench:
             rule = data.get("sender_rule")  # "set": every message from these senders; "clear": stop that
             if rule not in (None, "set", "clear") or (rule and data.get("action") != "category"):
                 raise ValueError("Unknown sender rule")
+            by, kept = data.get("by"), []
+            if by is not None:
+                if by != "agent" or rule or data.get("action") != "category":
+                    raise ValueError("An agent can only choose a category")
+                # What you decided, for one message or for its sender, is not an agent's to change.
+                saved = self.state.read(ids)
+                kept = [
+                    k
+                    for k in ids
+                    if (saved.get(k, {}).get("category") and saved[k].get("chosen_by") != "agent")
+                    or self._sender_key(self.messages[k].get("sender", "")) in self.sender_rules
+                ]
+                ids = [k for k in ids if k not in set(kept)]
             senders = [
                 key
                 for key in dict.fromkeys(self._sender_key(self.messages[k].get("sender", "")) for k in ids)
@@ -1424,12 +1445,13 @@ class Workbench:
             if rule == "set" and data.get("category") not in RULE_CATEGORIES:
                 # Checked before anything is saved: a refused rule must not leave the category half-changed.
                 raise ValueError("Choose a category for this sender")
-            before = self.state.edit(ids, data.get("action"), data.get("category"))
+            before = self.state.edit(ids, data.get("action"), data.get("category"), by=by)
             # Local only: Done / Reopen / category never touch the mailbox, so this line is their whole record.
             log.info(
-                "workflow %s%s: %d message(s) %s (local, mailbox unchanged)",
+                "workflow %s%s%s: %d message(s) %s (local, mailbox unchanged)",
                 data.get("action"),
                 f" {data.get('category')}" if data.get("action") == "category" else "",
+                " by an agent" if by else "",
                 len(ids),
                 shorts(ids),
             )
@@ -1450,7 +1472,7 @@ class Workbench:
             while len(self.undos) > 50:
                 self.undos.popitem(last=False)
             self._touch()
-            return {"ok": True, "undo": token, "senders": len(senders) if rule else 0}
+            return {"ok": True, "undo": token, "senders": len(senders) if rule else 0, "kept": kept}
 
     def undo(self, token: str):
         with self.lock:

@@ -3,7 +3,8 @@
 Every model decision keeps the model's own scores over the classes and learn.FEATURES (numbers only, never
 mail content) in learning.sqlite, keyed by the message's opaque key. A category you choose for a message
 (workflow.sqlite) is a correction of that decision, dated when you chose it; a model category left alone for
-`confirm_days` is a weak confirmation. Sender rules are not used: one rule would turn a single sender's mail
+`confirm_days` is a weak confirmation. A message an AI agent categorized (agent.py) is neither: the model
+learns from you, not from another model. Sender rules are not used: one rule would turn a single sender's mail
 into dozens of examples.
 
 When enough corrections have arrived, learn.py fits a small personal head on top of the model, recent choices
@@ -50,6 +51,7 @@ class Signals:
     def learning_rows(self, model_id: str, *, since_ts=None, limit: int = 20000) -> list[dict]:
         rows = self.store.learning_rows(model_id, since_ts=since_ts, limit=limit)
         chosen = self.workflow.read([r["msg_id"] for r in rows])
+        rows = [r for r in rows if chosen.get(r["msg_id"], {}).get("chosen_by") != "agent"]
         for r in rows:
             saved = chosen.get(r["msg_id"], {})
             category = saved.get("category")

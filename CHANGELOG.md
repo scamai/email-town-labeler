@@ -7,6 +7,15 @@ contain breaking changes; they are called out.
 
 ## [Unreleased]
 
+### Added
+
+- **Let an AI agent work with your sorted mail.** `email-town-labeler mcp` (the desktop app: `--mcp`) connects Claude
+  Code, Codex or any other MCP client to the open workbench. You choose the access: `--allow list` (default: senders,
+  subjects, categories), `read` (message text too) or `organize` (also change categories, archive, mark read or
+  starred, save drafts). It never sends, trashes or deletes; replies wait in Drafts for you. What an agent reads goes to
+  its model provider. Your own categories and sender rules cannot be changed by an agent, and its choices do not train
+  your model. [Guide](docs/agents.md).
+
 ### Changed
 
 - **Learning follows what a label means to you now, not what it meant once.** What counts as newsletters or

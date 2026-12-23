@@ -143,6 +143,7 @@
       pending: "Awaiting classification",
       none: "Not classified (sent mail)",
       sender: "Your rule for this sender",
+      agent: "Set by your AI agent",
     })[source] || "Local category";
   function usableFocus(el = document.activeElement) {
     return Boolean(

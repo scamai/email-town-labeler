@@ -209,15 +209,14 @@ def serve(inp: Any, out: Any) -> int:
         out.flush()
 
 
-def main() -> int:
-    if hasattr(signal, "SIGINT"):
-        signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the service, which ends us
+def protocol_streams() -> tuple[Any, Any]:
+    """This process's stdin and stdout as binary files for a protocol; later prints go to stderr instead."""
     in_fd, out_fd = os.dup(0), os.dup(1)
     if sys.platform == "win32":
         import msvcrt
 
         for fd in (in_fd, out_fd):
-            msvcrt.setmode(fd, os.O_BINARY)  # pickle bytes, no newline translation
+            msvcrt.setmode(fd, os.O_BINARY)  # raw bytes, no newline translation
     inp, out = os.fdopen(in_fd, "rb"), os.fdopen(out_fd, "wb")
     try:
         os.dup2(2, 1)  # the protocol owns the pipe: anything a library prints goes to stderr
@@ -225,7 +224,13 @@ def main() -> int:
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, 1)
         os.close(devnull)
-    return serve(inp, out)
+    return inp, out
+
+
+def main() -> int:
+    if hasattr(signal, "SIGINT"):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the service, which ends us
+    return serve(*protocol_streams())
 
 
 if __name__ == "__main__":

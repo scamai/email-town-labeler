@@ -16,6 +16,7 @@ system browser, as does Google sign-in (webbrowser, unchanged). Attachments down
 The frozen app (scripts/build_app.py) is a single binary, so `main()` also dispatches
   --email-town-model-worker   the model worker (models/worker.py), which the app spawns from itself
   --self-check                report what the bundle can load and exit (desktop/selfcheck.py)
+  --mcp [--allow LEVEL]       serve this workbench to an AI agent over stdio (desktop/agent.py)
 before importing anything heavy.
 """
 
@@ -527,6 +528,10 @@ def main(argv: list[str] | None = None) -> int:
         from .selfcheck import main as self_check
 
         return self_check(args[1:])
+    if args[:1] == ["--mcp"]:
+        from .agent import main as agent
+
+        return agent(args[1:])
     paths = Paths.default()  # EMAIL_TOWN_LABELER_HOME, else the per-user data directory
     root = paths.data_dir.absolute() / "workbench"
     root.mkdir(parents=True, exist_ok=True)

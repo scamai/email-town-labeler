@@ -34,6 +34,8 @@ The user requested implementation through a usable local app, not a sequence of 
 
 ## Remaining product work
 
+- [x] AI agents can use the open workbench through MCP, at a level the user chooses ([guide](docs/agents.md)).
+- [ ] Agent access to a folder other than the open one, and a record in the UI of what an agent changed.
 - [x] Desktop category corrections feed on-device learning (personal head in the workbench's `personal.json`, #79).
 - [x] Clarify loaded-mail search and filtered selection, rename the catch-all to Other mail,
   and report Google sign-in phases with cancellation and retry in the desktop UI.
