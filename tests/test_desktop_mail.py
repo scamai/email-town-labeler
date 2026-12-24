@@ -263,6 +263,12 @@ def test_gmail_send_and_safe_trash_use_expected_api_without_retries():
     assert mime["Bcc"] == "hidden@example.test" and payload["threadId"] == "thread"
     r.mutate("account:m", "trash")
     assert api.calls[-1] == ("messages/m/trash", {"body": {}})
+    # Put back: a message in no loaded list any more, but only this mailbox's, and only for restore.
+    r.mutate("account:gone", "restore")
+    assert [c[0] for c in api.calls[-2:]] == ["messages/gone/untrash", "messages/gone/modify"]
+    for stranger, action in (("account:gone", "trash"), ("other:m", "restore")):
+        with pytest.raises(providers.ProviderError):
+            r.mutate(stranger, action)
     assert not any(name == "delete" for name, _ in api.calls)
     r.scopes = {"https://www.googleapis.com/auth/gmail.readonly"}
     with pytest.raises(providers.ProviderError, match="Reconnect"):

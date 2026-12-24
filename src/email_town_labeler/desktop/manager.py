@@ -20,7 +20,7 @@ from ..models import catalog
 from ..models.worker import load_service_model
 from ..policy import POLICY_VERSION, decide
 from ..taxonomy import LABEL_CLASSES
-from . import drafting, tidy
+from . import claude, drafting, tidy
 from .accounts import Accounts, display_name, imap_settings, password_store
 from .cache import ListCache
 from .htmlview import MAX_HTML, remote_count, sanitize
@@ -37,6 +37,7 @@ from .providers import (
     save_microsoft_token,
 )
 from .setup import MICROSOFT_CLIENT_ID, google_client_config
+from .sorter import Sorter
 from .state import BUNDLEABLE, RULE_CATEGORIES, LocalState, message_key
 
 log = logging.getLogger("email_town_labeler.desktop")
@@ -144,6 +145,7 @@ class Workbench:
         self.reply_drafts: OrderedDict[str, dict] = OrderedDict()  # message key -> draft; memory only
         self.draft_slots = threading.BoundedSemaphore(3)
         self.cache = ListCache(root / "cache.sqlite")
+        self.sorter = Sorter(self)  # Claude sorts the Inbox, when chosen
         self.mail_store = MailStore(root / "mail")
         self.mail_slots = threading.BoundedSemaphore(3)  # sends; bulk mail actions queue in the outbox
         self.folder = "inbox"
@@ -446,6 +448,7 @@ class Workbench:
                 "undo_seconds": self.undo_seconds,
                 "bundleable": list(BUNDLEABLE),
                 "prefs": self.prefs,
+                "sorting": self.sorter.brief(),
             }
             self.seq += 1
             digest = hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False).encode())
@@ -525,6 +528,7 @@ class Workbench:
                 self._auto_archive()
             except Exception as e:  # noqa: BLE001 - the mail simply stays in the Inbox
                 log.warning("automatic archive skipped (%s)", type(e).__name__)
+            self.sorter.start()
         finally:
             with self.lock:
                 self.refreshing, self.last_refresh = False, int(time.time() * 1000)
@@ -1160,6 +1164,7 @@ class Workbench:
                     self._touch()
             self.mail_store.finish(request_id, result)
             self._count_auto(request_id, result)
+            self.sorter.finished(request_id, action, result)
             with self.lock:
                 # A read or star that succeeded is already on the row; only leaving the folder, a failure
                 # or a thrown-away list needs the mailbox read again, and then once, after the last write.
@@ -1413,17 +1418,16 @@ class Workbench:
             snap["messages"] if inbox else [],
             (lambda row: choices.get(self._tidy_key(row))) if choices else (lambda _row: None),
             lambda row: bool(self.auto_rules) and self._tidy_key(row) in self.auto_rules,
+            own=frozenset(a["address"].lower() for a in snap["accounts"] if a["address"]),
         )
-        result["auto"] = [
+        result["auto"] = self.auto_rule_list()
+        return result | {"folder": snap["folder"], "claude": claude.find_claude() is not None}
+
+    def auto_rule_list(self) -> list[dict]:
+        return [
             {"key": key, "name": r["name"], "category": r["category"], "count": r["count"]}
             for key, r in sorted(self.auto_rules.items(), key=lambda item: item[1]["name"].casefold())
         ]
-        with self.lock:
-            result["drafts"] = {k: self.reply_drafts[k] for k in result["replies"] if k in self.reply_drafts}
-        return result | {
-            "folder": snap["folder"],
-            "drafting": {"on": self.prefs["drafting"], "available": drafting.find_claude() is not None},
-        }
 
     def tidy_remember(self, items) -> dict:
         """Keep what was chosen for each group, so the next Tidy up suggests it. Changes no mail."""
@@ -1519,40 +1523,27 @@ class Workbench:
                 self.auto_rules = self.state.auto_archive()
                 self._touch()
 
-    def set_drafting(self, on) -> dict:
-        if not isinstance(on, bool):
-            raise ValueError("Choose whether Claude may draft replies")  # noqa: TRY004 - the page gets a 400
-        if on and drafting.find_claude() is None:
-            raise ValueError("Claude Code was not found on this computer")
-        with self.lock:
-            self.prefs = self.prefs | self.state.set_drafting(on)
-            if not on:
-                self.reply_drafts.clear()
-            self._touch()
-        log.info("reply drafts by Claude: %s", "on" if on else "off")
-        return {"ok": True, "drafting": on}
-
     def draft_reply(self, key, *, again=False) -> dict:
         """A reply draft for one loaded message. Saved nowhere and sent to nobody but Claude."""
         if not isinstance(key, str):
             raise ValueError("Choose a message")  # noqa: TRY004 - the page gets a 400
-        if not self.prefs["drafting"]:
-            raise ValueError("Turn on reply drafts first")
+        if not self.sorter.on:
+            raise ValueError("Let Claude sort your Inbox first")
         with self.lock:
             if not again and key in self.reply_drafts:
                 return self.reply_drafts[key]
         message = self.detail(key)
         started = time.perf_counter()
         with self.draft_slots:
-            if self.stop.is_set() or not self.prefs["drafting"]:  # turned off while this one waited
-                raise ValueError("Reply drafts are off")
+            if self.stop.is_set() or not self.sorter.on:  # turned off while this one waited
+                raise ValueError("Claude is not sorting your Inbox any more")
             try:
                 result = drafting.write(message | {"body_text": message["body"]})
-            except drafting.DraftingError:
+            except claude.ClaudeError:
                 log.warning("reply draft %s failed after %.0f s", short(key), time.perf_counter() - started)
                 raise
         with self.lock:
-            if self.prefs["drafting"]:
+            if self.sorter.on:
                 self.reply_drafts[key] = result
                 while len(self.reply_drafts) > 100:
                     self.reply_drafts.popitem(last=False)

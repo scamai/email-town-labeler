@@ -1583,9 +1583,6 @@ dialog::backdrop {
   max-width: 1440px;
   margin: 0 auto;
 }
-.tidy-columns > .form-error {
-  grid-column: 1 / -1;
-}
 .tidy-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr); /* long subjects are cut, never widen the column */
@@ -1773,12 +1770,251 @@ dialog::backdrop {
 .tidy-rest-list .text-button {
   flex-shrink: 0;
 }
+.tidy-offer ul {
+  margin: 0;
+  padding-left: 20px;
+  max-width: 68ch;
+}
+.tidy-offer li + li {
+  margin-top: 8px;
+}
+.tidy-content > .tidy-offer {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px;
+}
+.tidy-by {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.tidy-by .segment,
+.sorted-tabs .segment {
+  min-height: 32px;
+  padding: 0 12px;
+}
+/* Sorted by Claude: one line per sender. The look-over is read down two fixed left edges (who, what), so
+   nothing else competes: no icons, no badges, one accent edge on the lines worth a second look. */
+.sorted {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+.sorted > .tidy-columns {
+  width: 100%;
+}
+.sorted-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.sorted-total {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.sorted-lines h4 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.sorted-lines ul + h4 {
+  margin-top: 16px;
+}
+.sorted-lines ul,
+.sorted-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sorted-check {
+  box-shadow: inset 2px 0 var(--warning);
+}
+.sorted-main {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.sorted-main:hover,
+.sorted-main:focus-within {
+  background: var(--surface-2);
+}
+.sorted-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 152px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.sorted-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sorted-who,
+.sorted-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sorted-who,
+.sorted-count {
+  color: var(--muted);
+}
+.sorted-count {
+  font-variant-numeric: tabular-nums;
+}
+.sorted-back {
+  flex-shrink: 0;
+  width: 76px;
+  min-height: 28px;
+  font-size: 12px;
+  opacity: 0;
+}
+.sorted-main:hover .sorted-back,
+.sorted-main:focus-within .sorted-back {
+  opacity: 1;
+}
+@media (hover: none) {
+  .sorted-back {
+    opacity: 1;
+  }
+}
+.sorted-lines .sorted-items {
+  padding: 4px 0 12px 8px;
+}
+.sorted-need .sorted-items {
+  flex: 0 0 100%;
+  padding-left: 60px;
+}
+.sorted-items {
+  font-size: 12px;
+}
+.sorted-items li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 28px;
+}
+.sorted-items time {
+  flex: 0 0 44px;
+  color: var(--muted);
+}
+.sorted-items p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sorted-items small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sorted-items .text-button {
+  flex-shrink: 0;
+  min-height: 28px;
+  font-size: 12px;
+}
+.sorted-need {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+}
+.sorted-words {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-size: 13px;
+}
+.sorted-words strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sorted-words .tidy-draft {
+  margin-top: 4px;
+}
+.sorted-from {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sorted-need > .tidy-actions {
+  flex: 0 0 auto;
+  gap: 0;
+}
+.sorted-kind {
+  flex: 0 0 52px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sorted-kind[data-kind="reply"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.sorted-foot {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+.sorted-foot .tidy-rest {
+  width: min(100%, 480px);
+}
 @media (max-width: 1199px) {
   .tidy-columns {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 767px) {
+  .tidy-top {
+    flex-wrap: wrap;
+  }
+  .tidy-by {
+    order: 3;
+    width: 100%;
+    padding-left: 0;
+  }
+  .sorted-toggle {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  .sorted-back {
+    opacity: 1;
+  }
+  .sorted-need > .tidy-actions {
+    flex-direction: column;
+  }
+  .sorted-need .sorted-items {
+    padding-left: 0;
+  }
+  .sorted-what {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
   .tidy-group {
     flex-direction: column;
     align-items: stretch;

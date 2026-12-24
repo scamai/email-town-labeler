@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from email_town_labeler.config import Paths
-from email_town_labeler.desktop import drafting, tidy
+from email_town_labeler.desktop import claude, drafting, tidy
 from email_town_labeler.desktop.manager import Workbench
 from email_town_labeler.desktop.state import LocalState, message_key
 
@@ -15,12 +15,12 @@ from email_town_labeler.desktop.state import LocalState, message_key
 def row(key, sender="Shop <shop@example.test>", category="promotional", **more):
     return {
         "id": key, "account_id": "a", "sender": sender, "subject": f"Subject {key}", "date": 1, "unread": True,
-        "starred": False, "done": False, "category": category, "source": "model",
+        "starred": False, "done": False, "category": category, "source": "model", "confidence": 0.9,
     } | more  # fmt: skip
 
 
-def plan(*rows, choice=lambda _row: None):
-    return tidy.plan(list(rows), choice)
+def plan(*rows, choice=lambda _row: None, own=()):
+    return tidy.plan(list(rows), choice, own=frozenset(own))
 
 
 # ─── The plan ───
@@ -74,11 +74,41 @@ def test_a_remembered_choice_replaces_the_default_and_limits_hold():
     assert result["replies"][0] == f"r{tidy.MAX_REPLIES + 4}" and len(result["replies"]) == tidy.MAX_REPLIES
 
 
+@pytest.mark.parametrize(
+    "careful",
+    [
+        {"sender": "Lee <lee.fixture@gmail.com>"},
+        {"sender": "Colleague <c@work.example>"},
+        {"subject": "Security alert"},
+        {"subject": "New device sign-in"},
+        {"subject": "登录提醒"},
+        {"confidence": 0.5},
+        {"confidence": None},
+    ],
+)
+def test_people_security_mail_and_uncertain_categories_are_not_offered(careful):
+    mine = ["me@work.example"]
+    assert plan(row("1", **careful), choice=lambda _row: "trash", own=mine)["groups"] == []
+    assert len(plan(row("1"), row("2", source="mailbox", confidence=None), own=mine)["groups"][0]["ids"]) == 2
+
+
+def test_mail_you_wrote_yourself_does_not_wait_for_your_reply():
+    asks = [
+        row("1", sender="Me <ME@work.example>", category="action_needed"),
+        row("2", category="action_needed"),
+    ]
+    assert plan(*asks, own=["me@work.example"])["replies"] == ["2"]
+
+
 # ─── Drafting ───
 
 
+def words(**value):
+    return "```json\n" + json.dumps(value) + "\n```"
+
+
 def answer(**value):
-    return json.dumps({"is_error": False, "result": "```json\n" + json.dumps(value) + "\n```"})
+    return json.dumps({"is_error": False, "result": words(**value)})
 
 
 def test_claude_runs_with_everything_switched_off_and_mail_only_on_stdin(monkeypatch):
@@ -104,7 +134,7 @@ def test_claude_runs_with_everything_switched_off_and_mail_only_on_stdin(monkeyp
     assert {"--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands"} <= set(args)
     assert "--no-session-persistence" in args and "secret-body" not in " ".join(args)
     assert b"secret-body" in seen["input"] and len(seen["input"]) < drafting.MAX_BODY + 500
-    assert "email-town-draft-" in seen["cwd"] and seen["timeout"] == drafting.TIMEOUT
+    assert "email-town-claude-" in seen["cwd"] and seen["timeout"] == drafting.TIMEOUT
     assert "CLAUDECODE" not in seen["env"] and "DYLD_LIBRARY_PATH" not in seen["env"]
 
 
@@ -122,19 +152,19 @@ def test_claude_runs_with_everything_switched_off_and_mail_only_on_stdin(monkeyp
 )
 def test_an_unusable_answer_is_an_error_without_mail_text(stdout):
     done = SimpleNamespace(returncode=0, stdout=stdout.encode())
-    with pytest.raises(drafting.DraftingError) as error:
+    with pytest.raises(claude.ClaudeError) as error:
         drafting.write({"body_text": "secret-body"}, run=lambda *_a, **_k: done, program="/x/claude")
     assert "secret-body" not in str(error.value)
 
 
 def test_a_failed_run_says_to_check_the_sign_in_even_if_its_text_looks_like_an_answer():
     failed = json.loads(answer(needs_reply=True, why="", draft="Hi")) | {"is_error": True}
-    with pytest.raises(drafting.DraftingError, match="signed in"):
-        drafting.parse(json.dumps(failed))
+    with pytest.raises(claude.ClaudeError, match="signed in"):
+        claude.answer(json.dumps(failed))
 
 
 def test_no_reply_needed_carries_no_draft():
-    assert drafting.parse(answer(needs_reply=False, why="", draft="ignored"))["draft"] == ""
+    assert drafting.parse(words(needs_reply=False, why="", draft="ignored"))["draft"] == ""
 
 
 @pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("claude", 1), FileNotFoundError("gone")])
@@ -142,7 +172,7 @@ def test_a_program_that_hangs_or_is_missing_is_a_plain_error(failure):
     def run(*_a, **_k):
         raise failure
 
-    with pytest.raises(drafting.DraftingError):
+    with pytest.raises(claude.ClaudeError):
         drafting.write({}, run=run, program="/x/claude")
 
 
@@ -175,7 +205,7 @@ class Mailbox:
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
-    monkeypatch.setattr(drafting, "find_claude", lambda: "/x/claude")
+    monkeypatch.setattr(claude, "find_claude", lambda: "/x/claude")
     paths = Paths.default(tmp_path / "home").ensure()
     made = Workbench(tmp_path / "w", paths, reader_factory=Mailbox, classifier=object(), undo_seconds=0)
     made.accounts.add("One", "imap", {"host": "one.example", "username": "u", "port": 993})
@@ -211,7 +241,7 @@ def test_a_choice_is_remembered_for_that_sender_and_kind_of_mail_only(bench, tmp
         bench.tidy_remember([{"id": key["ad"], "choice": "delete"}])
 
 
-def test_no_mail_text_leaves_until_drafting_is_turned_on(bench, monkeypatch, caplog):
+def test_a_draft_is_written_once_and_never_logged(bench, monkeypatch, caplog):
     calls = []
 
     def write(message):
@@ -219,30 +249,17 @@ def test_no_mail_text_leaves_until_drafting_is_turned_on(bench, monkeypatch, cap
         return {"needs_reply": True, "why": "", "draft": "secret-draft"}
 
     monkeypatch.setattr(drafting, "write", write)
+    monkeypatch.setattr(claude, "ask", lambda *_a, **_k: "[]")
     ask = ids(bench)["ask"]
-    assert bench.tidy()["drafting"] == {"on": False, "available": True}
-    with pytest.raises(ValueError, match="Turn on"):
+    with pytest.raises(ValueError, match="Let Claude"):
         bench.draft_reply(ask)
-    assert calls == []
+    assert calls == [] and bench.tidy()["claude"] is True
     caplog.set_level("INFO")
-    bench.set_drafting(True)
+    bench.sorter.turn("claude")
     assert bench.draft_reply(ask)["draft"] == "secret-draft" == bench.draft_reply(ask)["draft"]
     assert calls == ["secret-body"]  # the second answer came from memory
-    assert bench.tidy()["drafts"][ask]["draft"] == "secret-draft"
     bench.draft_reply(ask, again=True)
-    assert len(calls) == 2
-    bench.set_drafting(False)
-    assert bench.tidy()["drafts"] == {}
-    with pytest.raises(ValueError):
-        bench.draft_reply(ask)
-    assert "secret" not in caplog.text
-
-
-def test_drafting_cannot_be_turned_on_without_claude(bench, monkeypatch):
-    monkeypatch.setattr(drafting, "find_claude", lambda: None)
-    with pytest.raises(ValueError, match="not found"):
-        bench.set_drafting(True)
-    assert bench.tidy()["drafting"] == {"on": False, "available": False}
+    assert len(calls) == 2 and "secret" not in caplog.text
 
 
 def test_done_takes_a_message_off_the_reply_list_and_other_folders_have_no_plan(bench):

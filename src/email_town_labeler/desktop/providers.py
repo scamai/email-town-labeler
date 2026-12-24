@@ -76,6 +76,8 @@ class GmailReader:
     # Read ahead the newest 30 bodies, in batches, like a desktop client: an open must not wait on the
     # network. A body is fetched once per process (the body cache keeps it), so a refresh costs nothing.
     read_ahead = 30
+    # A Gmail message keeps its id wherever it goes, so one that left every loaded list can still be put back.
+    restores_by_id = True
 
     def __init__(self, settings: dict):
         import httplib2
@@ -246,9 +248,9 @@ class GmailReader:
             ),
         }
 
-    def _mid(self, provider_id):
+    def _mid(self, provider_id, *, listed=True):
         identity, mid = provider_id.split(":", 1)
-        if identity != self.identity or mid not in self.cache:
+        if identity != self.identity or (listed and mid not in self.cache):
             raise ProviderError("Message is no longer in this account's current list. Refresh")
         return mid
 
@@ -277,7 +279,8 @@ class GmailReader:
     def mutate(self, provider_id, action):
         if not self.capabilities()["write"]:
             raise ProviderError(self.capabilities()["reason"])
-        mid = quote(self._mid(provider_id), safe="")
+        # Restore also takes mail that is in no loaded list any more (Tidy up, "Put back").
+        mid = quote(self._mid(provider_id, listed=action != "restore"), safe="")
         if action in ("trash", "restore"):
             self.write("messages/" + mid + ("/trash" if action == "trash" else "/untrash"), {})
             if action == "restore":

@@ -48,7 +48,6 @@ LOG_API_ROUTES = frozenset(
         "draft",
         "draft-delete",
         "draft-reply",
-        "drafting",
         "drafts",
         "folder",
         "google-client",
@@ -68,6 +67,12 @@ LOG_API_ROUTES = frozenset(
         "session",
         "setup",
         "shutdown",
+        "sort-again",
+        "sorted",
+        "sorted-keep",
+        "sorted-let-go",
+        "sorted-seen",
+        "sorting",
         "undo",
         "tidy",
         "tidy-remember",
@@ -231,6 +236,7 @@ class Handler(BaseHTTPRequestHandler):
             "/images.js": ("images.js", "text/javascript; charset=utf-8"),
             "/htmlview.js": ("htmlview.js", "text/javascript; charset=utf-8"),
             "/tidy.js": ("tidy.js", "text/javascript; charset=utf-8"),
+            "/sorted.js": ("sorted.js", "text/javascript; charset=utf-8"),
             "/panes.js": ("panes.js", "text/javascript; charset=utf-8"),
             "/shortcuts.js": ("shortcuts.js", "text/javascript; charset=utf-8"),
             "/selection.js": ("selection.js", "text/javascript; charset=utf-8"),
@@ -279,6 +285,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif parsed.path == "/api/tidy":
                 self._response(200, self.server.manager.tidy())
+            elif parsed.path == "/api/sorted":
+                earlier = parse_qs(parsed.query).get("earlier", [""])[0] == "1"
+                self._response(200, self.server.manager.sorter.view(earlier=earlier))
             elif parsed.path == "/api/setup":
                 self._response(200, setup_info(self.server.manager.paths))
             elif parsed.path == "/api/drafts":
@@ -445,8 +454,17 @@ class Handler(BaseHTTPRequestHandler):
                 result = manager.tidy_remember(data.get("choices"))
             elif path == "/api/auto-archive":
                 result = manager.set_auto_archive(data)
-            elif path == "/api/drafting":
-                result = manager.set_drafting(data.get("on"))
+            elif path == "/api/sorting":
+                result = manager.sorter.turn(data.get("mode"))
+            elif path == "/api/sort-again":
+                manager.sorter.start(again=True)
+                result = {"ok": True}
+            elif path == "/api/sorted-keep":
+                result = manager.sorter.keep(data.get("ids"))
+            elif path == "/api/sorted-let-go":
+                result = manager.sorter.let_go(data.get("keys"))
+            elif path == "/api/sorted-seen":
+                result = manager.sorter.seen(data.get("ids"))
             elif path == "/api/draft-reply":
                 result = manager.draft_reply(data.get("id"), again=data.get("again") is True)
             elif path == "/api/undo":
