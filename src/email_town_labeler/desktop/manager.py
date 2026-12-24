@@ -76,9 +76,9 @@ CATEGORY_NAMES = {
 # Read-ahead: the newest bodies per account are fetched after the list so the first opens are instant.
 # A reader can lower it with a `read_ahead` attribute (Gmail does: bodies cost quota, opens are fast).
 PREFETCH = 10
-# The model triages received mail. Your own Sent mail is not classified: on Gmail a Sent folder
-# of 100 would read 100 bodies at 60 quota units each, a whole minute of the per-user budget.
-CLASSIFIED_FOLDERS = frozenset({"inbox", "archive", "trash"})
+# The model triages received mail. Your own Sent mail and Trash are not classified: on Gmail a folder of 100
+# would read 100 bodies at 60 quota units each, a whole minute of the per-user budget, before it is done loading.
+CLASSIFIED_FOLDERS = frozenset({"inbox", "archive"})
 # Bodies per provider round trip; the account lock is released between chunks so a preview can run.
 BODY_CHUNK = 10
 BODY_CACHE = 300  # bodies kept in memory: the loaded inbox plus what was prefetched around it

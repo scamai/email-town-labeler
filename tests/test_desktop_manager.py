@@ -367,16 +367,17 @@ def test_reader_without_read_ahead_fetches_only_bodies_the_model_needs(tmp_path)
     workbench.close()
 
 
-def test_sent_mail_is_not_sent_to_the_model(tmp_path):
+@pytest.mark.parametrize("folder", ["sent", "trash"])
+def test_sent_mail_and_trash_are_not_read_for_the_model(tmp_path, folder):
     workbench, readers, first, second = _workbench(tmp_path)
     model = CountingModel()
     workbench.model = model
     mine = [_record(f"s{i}", category=None) for i in range(3)]
-    readers[first] = BatchReader([], {"sent": mine})
+    readers[first] = BatchReader([], {folder: mine})
     readers[second] = BatchReader([])
     workbench._refresh()
     readers[first].batches.clear()
-    workbench.change_folder("sent")
+    workbench.change_folder(folder)
     deadline = time.monotonic() + 2
     while (
         workbench.snapshot()["refreshing"] or not workbench.snapshot()["messages"]
