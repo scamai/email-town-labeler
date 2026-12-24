@@ -457,6 +457,15 @@ def test_an_archive_that_certainly_failed_is_not_later_called_archived(box, monk
     assert box.bench.sorter.view()["archived"] == []
 
 
+def test_an_archive_that_was_never_queued_leaves_no_trace(box, monkeypatch):
+    monkeypatch.setattr(
+        box.bench, "mail_action", lambda _data: (_ for _ in ()).throw(ValueError("The list changed"))
+    )
+    turn_on(box)
+    assert box.live.moves == [] and not box.bench.sorter.jobs
+    assert not any(r["tried"] for r in box.bench.sorter.log.rows().values())
+
+
 def test_a_reply_you_trashed_and_restored_still_needs_you(box):
     turn_on(box)
     before = box.bench.sorter.view()["needs"][0]

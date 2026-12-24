@@ -259,14 +259,19 @@ class Sorter:
         ]
         if not due:
             return
-        self.log.tried(due)
         request_id = str(uuid.uuid4())
         with self.bench.lock:  # together, so turning Claude off either stops this here or finds it in `jobs`
             if not self.on:
                 return
+            self.log.tried(due)
             self.jobs[request_id] = due
             log.info("sorted by Claude: archiving %d message(s)", len(due))
-            self.bench.mail_action({"action": "archive", "ids": due, "request_id": request_id})
+            try:
+                self.bench.mail_action({"action": "archive", "ids": due, "request_id": request_id})
+            except Exception:
+                self.jobs.pop(request_id)
+                self.log.stayed(due)
+                raise
 
     def _cancel(self) -> None:
         """Turned off: what has not reached the mailbox yet stays in the Inbox."""
