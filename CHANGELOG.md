@@ -37,6 +37,12 @@ contain breaking changes; they are called out.
 - **Trash opens without a long wait.** Mail in Trash that has no category yet is no longer read in full to sort it,
   which could use up a whole minute of Gmail's reading allowance per account. It reads **Not classified**, like Sent.
 
+### Fixed
+
+- **A fresh `[onnx]` or `[app]` install classifies mail again.** tokenizers 1.0 removed calls the ONNX models use, so
+  a new pip or pipx install failed on every message with `AttributeError`. Installs now stay on tokenizers 0.x. To
+  repair an existing one: `python -m pip install "tokenizers<1"` in its environment.
+
 ### Docs
 
 - Show four offline sample classifications and give Gmail auto-labeling and the desktop workbench separate starting points in the README.
