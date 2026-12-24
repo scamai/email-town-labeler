@@ -147,8 +147,8 @@ class LocalState:
             "bundled": [c for c in BUNDLEABLE if c in bundled]
             if isinstance(bundled, list)
             else list(BUNDLEABLE),
-            # Reply drafts by Claude send mail text off this device: only an explicit "on" counts.
-            "drafting": self._saved("drafting") is True,
+            # Sorting by Claude sends mail off this device: only an explicit choice counts.
+            "sorting": "claude" if self._saved("sorting") == "claude" else "local",
             # Only widths inside the limits; anything else means "the default" to the page.
             "panes": {
                 name: panes[name]
@@ -174,9 +174,9 @@ class LocalState:
             self._save("panes", merged)
         return {"panes": merged}
 
-    def set_drafting(self, on: bool) -> dict:
-        self._save("drafting", on is True)
-        return {"drafting": on is True}
+    def set_sorting(self, mode: str) -> dict:
+        self._save("sorting", mode)
+        return {"sorting": mode}
 
     def set_bundled(self, category: str, bundled: bool) -> dict:
         """Bundle a category in the Inbox or show its messages one by one again."""

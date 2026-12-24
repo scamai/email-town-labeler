@@ -435,6 +435,13 @@
       <section class="tidy-pane" id="tidyPane" aria-labelledby="tidyTitle" hidden>
         <div class="tidy-top">
           <h2 id="tidyTitle">Tidy up</h2>
+          <div class="tidy-by">
+            <span id="tidyByLabel">Sorted by</span>
+            <div class="segmented-control" role="group" aria-labelledby="tidyByLabel">
+              <button class="segment" type="button" data-tidy-mode="local" aria-pressed="true">This computer</button>
+              <button class="segment" type="button" data-tidy-mode="claude" aria-pressed="false">Claude</button>
+            </div>
+          </div>
           <button class="button button-quiet button-small" id="tidyClose" type="button">Back to mail</button>
         </div>
         <div class="tidy-body" id="tidyBody"></div>
@@ -862,5 +869,6 @@
     <script src="shortcuts.js" defer></script>
     <script src="panes.js" defer></script>
     <script src="tidy.js" defer></script>
+    <script src="sorted.js" defer></script>
   </body>
 </html>

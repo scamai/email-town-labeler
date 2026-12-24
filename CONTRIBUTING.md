@@ -103,7 +103,7 @@ build its real opener). A test of the update check turns it on itself with a fak
 - Cross-platform: `pathlib`, `platformdirs`, no shell-isms; OS-specific code only in
   `service.py` (and the per-platform lock in `lock.py`).
 - Core dependencies stay small. ML libraries go into extras and are imported lazily.
-- The automatic classifier never touches labels outside its prefix and never sends, archives, deletes or marks mail read. Explicit desktop mail operations may do these actions on selected messages and authorized accounts. The one automatic mailbox change is archiving new mail from senders the user turned on in Tidy up. Do not add automatic send/delete rules, permanent deletion, broad IMAP expunge, or automatic retries of uncertain sends.
+- The automatic classifier never touches labels outside its prefix and never sends, archives, deletes or marks mail read. Explicit desktop mail operations may do these actions on selected messages and authorized accounts. The only automatic mailbox changes are archiving, never Trash: new mail from senders the user turned on in Tidy up, and mail Claude sorted after the user let it sort the Inbox. Do not add automatic send/delete rules, permanent deletion, broad IMAP expunge, or automatic retries of uncertain sends.
 - `features.email_text` is the model input contract. Changing it changes every model's input:
   it needs a strong reason and a note in CHANGELOG.md.
 - Add a CHANGELOG.md entry under "Unreleased" for user-visible changes.

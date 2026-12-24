@@ -276,14 +276,14 @@
     }, 4200);
   }
   // A short-lived toast with an Undo button. `undo` resolves to the text shown afterwards.
-  function showActionToast(message, undo, ms = 5000) {
+  function showActionToast(message, undo, ms = 5000, word = "Undo") {
     els.toast.replaceChildren();
     const label = document.createElement("span");
     label.textContent = `${message} · `;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "text-button";
-    button.textContent = "Undo";
+    button.textContent = word;
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
@@ -1629,7 +1629,9 @@
       ? busy.join(" · ")
       : state.refreshing
         ? "Syncing mail…"
-        : "Classified on your device";
+        : state.sorting?.mode === "claude"
+          ? "Inbox sorted by Claude"
+          : "Classified on your device";
     els.footerStatus.textContent = status;
     els.footerStatus.title = status;
     els.footerStatus.classList.toggle("is-working", busy.length > 0);
@@ -1744,6 +1746,7 @@
       bundled: Array.isArray(data.prefs?.bundled) ? data.prefs.bundled : [],
       modelError: data.model_error || "",
       modelStatus: data.model_status || null,
+      sorting: { mode: data.prefs?.sorting, ...data.sorting },
     };
     // A read flag the page set itself (opening a message) holds until a snapshot newer than the server's
     // acknowledgement arrives: a long-poll answer generated before the write must not undo it.

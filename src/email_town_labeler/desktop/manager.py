@@ -20,7 +20,7 @@ from ..models import catalog
 from ..models.worker import load_service_model
 from ..policy import POLICY_VERSION, decide
 from ..taxonomy import LABEL_CLASSES
-from . import drafting, tidy
+from . import claude, drafting, tidy
 from .accounts import Accounts, display_name, imap_settings, password_store
 from .cache import ListCache
 from .htmlview import MAX_HTML, remote_count, sanitize
@@ -29,6 +29,7 @@ from .learning import Learner
 from .mail import FOLDERS, MAIL_ACTIONS, MailStore, compose_data, recipient_headers
 from .providers import (
     MICROSOFT_TOKEN,
+    UNCONFIRMED,
     ImapReader,
     ProviderError,
     create_reader,
@@ -37,6 +38,7 @@ from .providers import (
     save_microsoft_token,
 )
 from .setup import MICROSOFT_CLIENT_ID, google_client_config
+from .sorter import Sorter
 from .state import BUNDLEABLE, RULE_CATEGORIES, LocalState, message_key
 
 log = logging.getLogger("email_town_labeler.desktop")
@@ -85,6 +87,8 @@ BODY_CACHE = 300  # bodies kept in memory: the loaded inbox plus what was prefet
 PREFETCH_MAX = 8  # bodies one /api/prefetch may ask for (the next few around the open message)
 # A preview waits this long for a busy account instead of failing while the list syncs.
 PREVIEW_WAIT = 20
+# Gmail's own tabs for mail that programs send; other providers have nothing like it.
+BULK_LABELS = frozenset({"CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_SOCIAL"})
 LEAVES_FOLDER = ("trash", "archive", "restore")  # mail actions that take a message out of the open folder
 # Archive and Trash wait this long before reaching the mailbox, so Undo can take them back without a provider
 # round trip (Gmail's Undo works the same way). Quitting sends them at once. Send is held the same way.
@@ -144,6 +148,7 @@ class Workbench:
         self.reply_drafts: OrderedDict[str, dict] = OrderedDict()  # message key -> draft; memory only
         self.draft_slots = threading.BoundedSemaphore(3)
         self.cache = ListCache(root / "cache.sqlite")
+        self.sorter = Sorter(self)  # Claude sorts the Inbox, when chosen
         self.mail_store = MailStore(root / "mail")
         self.mail_slots = threading.BoundedSemaphore(3)  # sends; bulk mail actions queue in the outbox
         self.folder = "inbox"
@@ -171,6 +176,7 @@ class Workbench:
         # Set once an account's first list of this process is in; previews of cached rows wait for it.
         self.synced = {}
         self.folder_rows = {}
+        self.inbox_listed = {}  # account -> when its Inbox was last read from the mailbox (not the cache)
         self.readers, self.messages, self.account_status = {}, {}, {}
         # Accounts whose sign-in Google ended: the 60 s check skips them (each try is one more rejected token
         # refresh and one more warning) until Refresh, enabling or reconnecting the account asks again.
@@ -446,6 +452,7 @@ class Workbench:
                 "undo_seconds": self.undo_seconds,
                 "bundleable": list(BUNDLEABLE),
                 "prefs": self.prefs,
+                "sorting": self.sorter.brief(),
             }
             self.seq += 1
             digest = hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False).encode())
@@ -525,6 +532,7 @@ class Workbench:
                 self._auto_archive()
             except Exception as e:  # noqa: BLE001 - the mail simply stays in the Inbox
                 log.warning("automatic archive skipped (%s)", type(e).__name__)
+            self.sorter.start()
         finally:
             with self.lock:
                 self.refreshing, self.last_refresh = False, int(time.time() * 1000)
@@ -604,6 +612,8 @@ class Workbench:
                 self._log_flag_changes(folder, incoming)
                 self.messages = {k: v for k, v in self.messages.items() if v["account_id"] != aid}
                 self.messages.update(incoming)
+                if folder == "inbox":
+                    self.inbox_listed[aid] = self.state.clock()
                 self.synced.setdefault(aid, threading.Event()).set()
                 self.account_status[aid].update(
                     status="classifying",
@@ -677,6 +687,7 @@ class Workbench:
                 "category": category,
                 "done": False,
                 "unread": unread,
+                "bulk": not BULK_LABELS.isdisjoint(rec.get("label_ids", [])),
                 "starred": "STARRED" in rec.get("label_ids", []),
                 "source": source,
                 "confidence": prediction[1] if prediction else old.get("confidence") if stale else None,
@@ -1160,6 +1171,7 @@ class Workbench:
                     self._touch()
             self.mail_store.finish(request_id, result)
             self._count_auto(request_id, result)
+            self.sorter.finished(request_id, action, result)
             with self.lock:
                 # A read or star that succeeded is already on the row; only leaving the folder, a failure
                 # or a thrown-away list needs the mailbox read again, and then once, after the last write.
@@ -1275,7 +1287,8 @@ class Workbench:
                         self.epochs[aid] = self.epochs.get(aid, 0) + 1
                         if action in LEAVES_FOLDER:
                             self.bodies.pop(key, None)
-                            self.messages.pop(key, None)
+                            for table in (self.messages, *self.folder_rows.values()):
+                                table.pop(key, None)
                         elif key in self.messages:  # a read or star leaves the body as it was: keep it
                             field = "unread" if action in ("read", "unread") else "starred"
                             self.messages[key][field] = action in ("unread", "star")
@@ -1288,9 +1301,7 @@ class Workbench:
                 result["failed"].append(
                     {
                         "id": key,
-                        "error": safe_error(exc)
-                        if isinstance(exc, ProviderError)
-                        else "Result not confirmed. Refresh the original mailbox before retrying.",
+                        "error": safe_error(exc) if isinstance(exc, ProviderError) else UNCONFIRMED,
                     }
                 )
             self.mail_store.finish(request_id, result)
@@ -1413,17 +1424,16 @@ class Workbench:
             snap["messages"] if inbox else [],
             (lambda row: choices.get(self._tidy_key(row))) if choices else (lambda _row: None),
             lambda row: bool(self.auto_rules) and self._tidy_key(row) in self.auto_rules,
+            own=frozenset(a["address"].lower() for a in snap["accounts"] if a["address"]),
         )
-        result["auto"] = [
+        result["auto"] = self.auto_rule_list()
+        return result | {"folder": snap["folder"], "claude": claude.find_claude() is not None}
+
+    def auto_rule_list(self) -> list[dict]:
+        return [
             {"key": key, "name": r["name"], "category": r["category"], "count": r["count"]}
             for key, r in sorted(self.auto_rules.items(), key=lambda item: item[1]["name"].casefold())
         ]
-        with self.lock:
-            result["drafts"] = {k: self.reply_drafts[k] for k in result["replies"] if k in self.reply_drafts}
-        return result | {
-            "folder": snap["folder"],
-            "drafting": {"on": self.prefs["drafting"], "available": drafting.find_claude() is not None},
-        }
 
     def tidy_remember(self, items) -> dict:
         """Keep what was chosen for each group, so the next Tidy up suggests it. Changes no mail."""
@@ -1492,9 +1502,13 @@ class Workbench:
             a["id"] for a in snap["accounts"]
             if a["enabled"] and a["status"] == "ready" and a["capabilities"].get("write")
         }  # fmt: skip
-        due = {}
+        stays, due = self.sorter.log.stays(), {}
         for row in snap["messages"]:
-            if row["account_id"] not in ready or row["starred"]:
+            if (
+                row["account_id"] not in ready
+                or row["starred"]
+                or self.sorter.stays_key(row["sender"]) in stays
+            ):
                 continue
             rule = rules.get(self._tidy_key(row))
             if rule and row["date"] >= rule["since"]:
@@ -1519,40 +1533,27 @@ class Workbench:
                 self.auto_rules = self.state.auto_archive()
                 self._touch()
 
-    def set_drafting(self, on) -> dict:
-        if not isinstance(on, bool):
-            raise ValueError("Choose whether Claude may draft replies")  # noqa: TRY004 - the page gets a 400
-        if on and drafting.find_claude() is None:
-            raise ValueError("Claude Code was not found on this computer")
-        with self.lock:
-            self.prefs = self.prefs | self.state.set_drafting(on)
-            if not on:
-                self.reply_drafts.clear()
-            self._touch()
-        log.info("reply drafts by Claude: %s", "on" if on else "off")
-        return {"ok": True, "drafting": on}
-
     def draft_reply(self, key, *, again=False) -> dict:
         """A reply draft for one loaded message. Saved nowhere and sent to nobody but Claude."""
         if not isinstance(key, str):
             raise ValueError("Choose a message")  # noqa: TRY004 - the page gets a 400
-        if not self.prefs["drafting"]:
-            raise ValueError("Turn on reply drafts first")
+        if not self.sorter.on:
+            raise ValueError("Let Claude sort your Inbox first")
         with self.lock:
             if not again and key in self.reply_drafts:
                 return self.reply_drafts[key]
         message = self.detail(key)
         started = time.perf_counter()
         with self.draft_slots:
-            if self.stop.is_set() or not self.prefs["drafting"]:  # turned off while this one waited
-                raise ValueError("Reply drafts are off")
+            if self.stop.is_set() or not self.sorter.on:  # turned off while this one waited
+                raise ValueError("Claude is not sorting your Inbox any more")
             try:
                 result = drafting.write(message | {"body_text": message["body"]})
-            except drafting.DraftingError:
+            except claude.ClaudeError:
                 log.warning("reply draft %s failed after %.0f s", short(key), time.perf_counter() - started)
                 raise
         with self.lock:
-            if self.prefs["drafting"]:
+            if self.sorter.on:
                 self.reply_drafts[key] = result
                 while len(self.reply_drafts) > 100:
                     self.reply_drafts.popitem(last=False)

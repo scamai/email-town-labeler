@@ -19,10 +19,10 @@ in a sandboxed frame, or plain text) and referenced images through an authentica
 user's browser. Manual categories and sender rules are local. **No reply needed** in
 Tidy up sets a local completion flag that only takes the message off that list; being done with a message is Archive.
 The desktop workbench can explicitly send/reply/forward, change read/unread and starred state, archive,
-trash and restore messages, and upload/download attachments, and archives new mail by itself only for senders you
-turned that on for in Tidy up; these operations require the relevant account
+trash and restore messages, and upload/download attachments, and archives mail by itself only for senders you
+turned that on for in Tidy up, or once you let [Claude sort your Inbox](#sorted-by-claude); these operations require the relevant account
 grant and are separate from the label-only CLI service.
-Classification is shared on-device; remote model endpoints are refused even if allowed by the CLI config.
+Categories come from the model on your device; remote model endpoints are refused even if allowed by the CLI config.
 
 Inline raster images referenced by Content-ID are fetched through the authenticated mailbox connection
 and displayed as browser Blob URLs. Email HTML is shown only after sanitizing to an allowlist, in a sandboxed
@@ -47,7 +47,7 @@ Deleting the file is safe and only costs one full reload. Explicitly saved draft
 stored under `workbench/mail` as described below.
 Browser extensions, OS swap and screenshots are outside that guarantee.
 `workbench/accounts.json` holds names, connection settings (including IMAP usernames), and identity hashes.
-`workflow.sqlite` holds account-scoped message hashes, local categories and when each was chosen, completion flags (set by **No reply needed** in Tidy up) and revisions, sender rules, which categories are bundled in the Inbox, pane widths, whether reply drafts by Claude are on, and what you chose in Tidy up (a hash of the sender and category made with the same key, and the choice). For senders you archive automatically it also keeps the name, address and category in readable form, since that list is where you find and stop them, with the start time, a count, and keyed hashes of the messages archived that way. A sender rule is stored under an HMAC-SHA256 of the sender's address with a random key made on first use and kept in the same file, so the file holds no address in readable form and its hashes do not match another install's. Anyone who has the whole file (key included) can still test guessed addresses against it; `cache.sqlite`
+`workflow.sqlite` holds account-scoped message hashes, local categories and when each was chosen, completion flags (set by **No reply needed** in Tidy up) and revisions, sender rules, which categories are bundled in the Inbox, pane widths, who sorts your Inbox (this computer or Claude), and what you chose in Tidy up (a hash of the sender and category made with the same key, and the choice). For senders you archive automatically it also keeps the name, address and category in readable form, since that list is where you find and stop them, with the start time, a count, and keyed hashes of the messages archived that way. A sender rule is stored under an HMAC-SHA256 of the sender's address with a random key made on first use and kept in the same file, so the file holds no address in readable form and its hashes do not match another install's. Anyone who has the whole file (key included) can still test guessed addresses against it; `cache.sqlite`
 holds the list cache above. `learning.sqlite` (mode 0600) holds, per model decision, the message hash, the model's
 scores over the seven classes, eight yes/no facts (mailing-list headers, Gmail tab, calendar invite), the final class
 and when the message arrived; `personal.json` holds the personal head and thresholds learned from the categories you
@@ -61,22 +61,36 @@ per-origin browser sessionStorage, never a cookie shared between localhost ports
 Account pause retains mail access and only pauses synchronization; it is not credential revocation.
 
 The providers already hold these messages. Graph and IMAP connections extend the Gmail-only data-flow
-table below; there is still no telemetry or third-party classification service. The one feature that sends mail text to
-another company is [reply drafts by Claude](#reply-drafts-by-claude), off until you turn it on. See the
+table below; there is still no telemetry. The one feature that sends mail to
+another company is [Claude sorting your Inbox](#sorted-by-claude), off until you turn it on. See the
 [workbench guide](desktop-workbench.en.md) for grants, limits, startup and recovery.
 
-### Reply drafts by Claude
+### Sorted by Claude
 
-Off by default. When you press **Draft replies with Claude** in Tidy up, the workbench runs the Claude Code
-already installed and signed in on your computer. While Tidy up is open, for each message listed as possibly
-needing a reply (at most 20 at a time) it passes the sender, the subject and up to 12,000 characters of the text,
-never attachments. Claude Code sends them to Anthropic under **your** account, whose terms decide how they are
-kept. **Stop drafting** turns it off and discards the drafts.
+Off by default. When you choose **Claude** in Tidy up and press **Let Claude sort**, the workbench runs the Claude
+Code already installed and signed in on your computer. Claude Code sends the following to Anthropic under **your**
+account, whose terms decide how it is kept and whose limits it uses:
+
+| When | What is sent |
+| --- | --- |
+| Each message in the loaded Inbox, once; then new ones as they arrive, while Email Town is open | sender, subject, date |
+| Unless a program plainly sent it (a no-reply address, or Gmail's Promotions, Updates or Social tab); also when the subject is not enough or it seems to need a reply | also up to 4,000 characters of its text |
+| It needs a reply and Tidy up is open (first 20) | sender, subject and up to 12,000 characters of its text, for the draft |
+
+Never attachments, your other folders, or your address book. **This computer** turns it off: nothing more is sent.
 
 - Claude runs with every tool, MCP server, skill, hook and settings file switched off, in an empty folder, and
-  saves no session. A hostile message could still influence the wording of a draft, so read it before sending.
-- Drafts stay in memory until you open one in the editor, which saves like any other draft. Nothing is sent
-  without **Send**. Neither mail text nor drafts are logged.
+  saves no session. It only returns text; Email Town decides what that may do. It can archive, and only in Gmail
+  accounts, where the message can be put back from the same page. Trash and Send always wait for you.
+- Up to 50 messages are judged in one question, so a hostile one could still influence how the others are sorted, or
+  the wording of a draft. Mail that a program did not plainly send is archived only after its text was read, and
+  is listed first under **Sorted away**; mail from personal addresses and your own organisation is never offered for
+  Trash. Read drafts before sending.
+- `sorted.sqlite` (mode 0600) keeps the decision for each message id, and for 14 days the sender, subject, date and
+  Claude's few words, so you can look over what left your Inbox. It
+  also keeps the names of senders you asked to stay, until you let Claude sort them again. Never message text.
+- Drafts stay in memory until you open one in the editor, which saves like any other draft. Neither mail nor
+  Claude's words are logged.
 
 ## What goes where
 
@@ -95,10 +109,12 @@ flowchart LR
   hf["Model host (optional)<br/>GitHub release / Hugging Face / https URL"]
   ol["Ollama (optional)<br/>localhost:11434 by default"]
   up["GitHub Releases<br/>latest.json (public)"]
+  cl["Anthropic (optional)<br/>through your own Claude Code"]
   ij <-- "OAuth + Gmail API calls (HTTPS)" --> g
   ij -. "model download, only on request" .-> hf
   ij -. "local HTTP, only with ollama_choice" .-> ol
   ij -. "update check: at most daily, in a terminal" .-> up
+  ij -. "desktop app only, once you let Claude sort" .-> cl
 ```
 
 | Data flow | When | Contains mail content? |
@@ -108,6 +124,7 @@ flowchart LR
 | email-town-labeler to GitHub releases, Hugging Face or a model URL | only when you run `model pull` or `setup` downloads a model, or the configured model is not on disk yet; the desktop workbench with no model in `config.toml` uses `town-modernbert-int8` and downloads it once (263 MB), saying so in the list | No. A plain download of a model package, verified against sha256 hashes (for published models, the archive's hash is pinned in the code too). |
 | email-town-labeler to Ollama | for every message it classifies, only if you choose the `ollama_choice` backend | Yes: the From and Subject headers, whether the message has mailing-list headers or a calendar invite, and the body text with its whitespace collapsed, cut to 2,000 characters unless the model package's `max_body_chars` sets another length (`features.py` `email_text`). It goes to the Ollama URL in the model package. Only loopback hosts are allowed unless you opt in (see [Model endpoints](#model-endpoints)). |
 | email-town-labeler to GitHub Releases (`latest.json`) | at most once a day, after `setup`, `status`, `doctor`, `model list` or `model pull` in a terminal; never from `run`, `once`, `backfill`, `--json` or a non-terminal (so not from the service or the Docker health check); off with `[updates] check = false` (see [Update check](#update-check)) | No. One HTTPS GET of a public file, with no mail data, account, install ID, version, cookie or query string. |
+| Desktop app to Anthropic, through the Claude Code on your computer | only after you choose Claude in Tidy up and press **Let Claude sort**, until you choose This computer again | Yes: sender, subject and date of each message in the loaded Inbox, and the text of some ([what exactly](#sorted-by-claude)). |
 | Explicit desktop mail actions | only when requested in the app; opening a message marks it read (as Gmail does) on accounts with mail-management permission | Send content/attachments or mail-management requests to the selected account’s Gmail, Microsoft or configured IMAP/SMTP provider. |
 | email-town-labeler to anyone else | never | There is no telemetry, analytics, crash reporting, install ID or "phone home". |
 

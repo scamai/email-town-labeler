@@ -1,5 +1,6 @@
-// Tidy up: approve what leaves the Inbox, one decision per sender, and go through the replies people are
-// waiting for. The server suggests (desktop/tidy.py); nothing changes in a mailbox until a button here says so.
+// Tidy up: the pane, who sorts the Inbox, and the view for sorting on this computer: approve what leaves the
+// Inbox, one decision per sender. The server suggests (desktop/tidy.py); in this view nothing changes in a
+// mailbox until a button here says so. sorted.js draws the other view, where Claude sorts.
 (() => {
   "use strict";
   const host = window.EmailTownMailHost;
@@ -8,17 +9,15 @@
   const $ = (id) => document.getElementById(id);
   const pane = $("tidyPane");
   const VERBS = { trash: "Trash", archive: "Archive", keep: "Keep" };
-  const DRAFTS_AT_ONCE = 3;
   const local = {
     open: false,
     plan: null,
     error: "",
     choices: new Map(), // group -> what was picked here, before it is approved
-    drafts: new Map(), // message id -> {state: "waiting" | "ready" | "error", ...}
-    drafting: 0,
+    asking: false, // showing what Claude would get, before it gets anything
+    switching: false,
     settingAuto: false,
     cleaning: false,
-    turningOn: false,
     shown: "",
     timer: null,
     again: false,
@@ -55,17 +54,16 @@
     }
     local.loading = true;
     try {
-      local.plan = await host.api("/api/tidy");
+      if (mode() === "claude") await window.EmailTownSorted.load();
+      else local.plan = await host.api("/api/tidy");
       local.error = "";
-      for (const [id, draft] of Object.entries(local.plan.drafts))
-        if (local.drafts.get(id)?.state !== "ready") local.drafts.set(id, { state: "ready", ...draft });
     } catch (error) {
       local.error = error.message;
     } finally {
       local.loading = false;
     }
     render();
-    draftNext();
+    if (mode() === "claude") window.EmailTownSorted.draftNext();
     if (local.again) {
       local.again = false;
       changed();
@@ -79,32 +77,6 @@
       load();
     }, 400);
   }
-  function draftNext() {
-    if (!local.open || !local.plan?.drafting.on) return;
-    for (const id of local.plan.replies) {
-      if (local.drafting >= DRAFTS_AT_ONCE) return;
-      if (!local.drafts.has(id)) draft(id);
-    }
-  }
-  async function draft(id, again = false) {
-    local.drafts.set(id, { state: "waiting" });
-    local.drafting += 1;
-    render();
-    try {
-      const result = await host.api("/api/draft-reply", {
-        method: "POST",
-        body: JSON.stringify({ id, again }),
-      });
-      local.drafts.set(id, { state: "ready", ...result });
-    } catch (error) {
-      local.drafts.set(id, { state: "error", message: error.message });
-    } finally {
-      local.drafting -= 1;
-    }
-    render();
-    draftNext();
-  }
-
   // ─── Actions ───
   const movable = () =>
     (local.plan?.groups || []).filter((g) => choiceOf(g) !== "keep" && writable(g.account_id));
@@ -211,27 +183,68 @@
       return "Back on the list";
     });
   }
-  async function reply(id) {
+  async function reply(id, draft = "") {
     try {
       const detail = await host.messageDetail(id);
-      mail.openReply(detail, local.drafts.get(id)?.draft || "");
+      mail.openReply(detail, draft);
     } catch (error) {
       host.showToast(error.message);
     }
   }
-  async function setDrafting(on) {
-    if (local.turningOn) return;
-    local.turningOn = true;
+  // ─── Who sorts ───
+  const mode = () => (host.state.sorting?.mode === "claude" ? "claude" : "local");
+  async function choose(next) {
+    if (local.switching) return;
+    if (next === "claude" && mode() === "local" && !local.asking) {
+      local.asking = true;
+      render({ top: true });
+      return;
+    }
+    if (next === mode()) {
+      local.asking = false;
+      render({ top: true });
+      return;
+    }
+    local.switching = true;
     render();
     try {
-      await host.api("/api/drafting", { method: "POST", body: JSON.stringify({ on }) });
-      local.drafts.clear();
+      await host.api("/api/sorting", { method: "POST", body: JSON.stringify({ mode: next }) });
+      window.EmailTownSorted.reset();
+      local.plan = null;
+      local.asking = false;
+      await host.loadState();
     } catch (error) {
       host.showToast(error.message);
     } finally {
-      local.turningOn = false;
+      local.switching = false;
       await load();
     }
+  }
+  function consent() {
+    const box = make("div", "info-callout tidy-offer");
+    const can = local.plan?.claude !== false;
+    box.append(make("strong", "", "Let Claude sort your Inbox"));
+    const points = make("ul");
+    (can
+      ? [
+          "Claude gets the sender, subject and date of the mail in your Inbox. It gets the text too unless a program plainly sent it, when the subject is not enough, and when it drafts a reply.",
+          "That goes to Anthropic through the Claude Code on this computer, under your own account and its limits.",
+          "Mail you do not need to see is archived without asking. You can look it over and put it back.",
+          "Nothing goes to Trash and nothing is sent until you press.",
+        ]
+      : ["Install Claude Code on this computer and sign in, then come back here."]
+    ).forEach((point) => points.append(make("li", "", point)));
+    box.append(points);
+    const actions = make("div", "tidy-actions");
+    if (can) {
+      const go = button(local.switching ? "Starting…" : "Let Claude sort", "button button-primary", "claude:on", () => choose("claude"));
+      go.id = "sortingOn";
+      go.disabled = local.switching;
+      actions.append(go);
+    }
+    actions.append(button("Not now", "button button-quiet", "claude:off", () => choose("local")));
+    box.append(actions);
+    return box;
   }
   async function setAuto(change, name) {
     if (local.settingAuto) return;
@@ -250,6 +263,25 @@
       local.shown = ""; // a refused change must put the checkbox back
       await load();
     }
+  }
+  // Senders you archive automatically: shown however the rest is sorted, since the rule runs either way.
+  function autoList(rules) {
+    const auto = make("div", "tidy-rest");
+    auto.append(
+      make("strong", "", "Archived automatically"),
+      make("p", "field-help", "While Email Town is open, new mail of these kinds goes to Archive. Starred mail stays."),
+    );
+    const list = make("ul", "tidy-rest-list");
+    rules.forEach((rule) => {
+      const item = make("li");
+      const kind = host.categoryName(rule.category);
+      const stop = button("Stop", "text-button", `${rule.key}:stop`, () => setAuto({ key: rule.key, on: false }, rule.name));
+      stop.setAttribute("aria-label", `Stop archiving ${kind} from ${rule.name}`);
+      item.append(make("span", "", `${rule.name} · ${kind} · ${rule.count} so far`), stop);
+      list.append(item);
+    });
+    auto.append(list);
+    return auto;
   }
   async function lookBack() {
     try {
@@ -343,24 +375,7 @@
       list.append(...plan.groups.filter((g) => g.choice !== "keep").concat(kept).map(groupRow));
       section.append(list);
     } else section.append(make("p", "tidy-empty", "Nothing to clear out."));
-    if (plan.auto.length) {
-      const auto = make("div", "tidy-rest");
-      auto.append(
-        make("strong", "", "Archived automatically"),
-        make("p", "field-help", "While Email Town is open, new mail of these kinds goes to Archive. Starred mail stays."),
-      );
-      const list = make("ul", "tidy-rest-list");
-      plan.auto.forEach((rule) => {
-        const item = make("li");
-        const kind = host.categoryName(rule.category);
-        const stop = button("Stop", "text-button", `${rule.key}:stop`, () => setAuto({ key: rule.key, on: false }, rule.name));
-        stop.setAttribute("aria-label", `Stop archiving ${kind} from ${rule.name}`);
-        item.append(make("span", "", `${rule.name} · ${kind} · ${rule.count} so far`), stop);
-        list.append(item);
-      });
-      auto.append(list);
-      section.append(auto);
-    }
+    if (plan.auto.length) section.append(autoList(plan.auto));
     const more = host.state.accounts.some((a) => a.enabled && a.truncated) && host.state.limit < 1000;
     const foot = make("div", "tidy-foot");
     foot.append(make("p", "field-help", `Looking at the newest ${host.state.limit} messages in each account.`));
@@ -379,121 +394,66 @@
     item.dataset.messageId = message.id;
     const line = make("p", "tidy-name");
     line.append(make("strong", "", host.senderName(message.sender)));
-    item.append(line, make("p", "tidy-subject", message.subject));
-    const drafted = local.drafts.get(message.id);
-    const on = local.plan.drafting.on;
-    if (on && (!drafted || drafted.state === "waiting"))
-      item.append(make("p", "field-help", drafted ? "Claude is reading this…" : "Waiting for its turn"));
-    if (drafted?.state === "error") item.append(make("p", "form-error", drafted.message));
-    if (drafted?.state === "ready") {
-      if (drafted.why) item.append(make("p", "tidy-why", drafted.why));
-      if (drafted.draft) item.append(make("p", "tidy-draft", drafted.draft));
-    }
     const actions = make("div", "tidy-actions");
-    const ready = Boolean(drafted?.draft);
     actions.append(
-      button(ready ? "Edit and send" : "Reply", "button button-secondary button-small", `${message.id}:reply`, () =>
-        reply(message.id),
-      ),
+      button("Reply", "button button-secondary button-small", `${message.id}:reply`, () => reply(message.id)),
+      button("No reply needed", "text-button", `${message.id}:done`, () => dismiss(message.id)),
     );
-    if (on && ["ready", "error"].includes(drafted?.state))
-      actions.append(
-        button(ready ? "Write another" : "Try again", "text-button", `${message.id}:again`, () =>
-          draft(message.id, true),
-        ),
-      );
-    actions.append(button("No reply needed", "text-button", `${message.id}:done`, () => dismiss(message.id)));
-    item.append(actions);
+    item.append(line, make("p", "tidy-subject", message.subject), actions);
     return item;
   }
   function replies() {
-    const { drafting } = local.plan;
     const section = make("section", "tidy-section");
     section.setAttribute("aria-labelledby", "tidyReplyTitle");
-    const messages = local.plan.replies.map(row).filter(Boolean);
-    const needless = messages.filter((m) => {
-      const d = local.drafts.get(m.id);
-      return drafting.on && d?.state === "ready" && !d.needs_reply;
-    });
-    const open = messages.filter((m) => !needless.includes(m));
-    const title = make("h3", "", drafting.on ? "Needs a reply" : "May need a reply");
+    const title = make("h3", "", "May need a reply");
     title.id = "tidyReplyTitle";
     const words = make("div");
     words.append(title, make("p", "field-help", "Nothing is sent until you press Send."));
     const heading = make("div", "tidy-heading");
     heading.append(words);
-    if (drafting.on) heading.append(button("Stop drafting", "text-button", "off", () => setDrafting(false)));
     section.append(heading);
-    if (!drafting.on) {
-      const offer = make("div", "info-callout tidy-offer");
-      offer.append(
-        make("strong", "", "Have Claude write the first draft"),
-        make(
-          "p",
-          "",
-          drafting.available
-            ? "Uses the Claude Code on this computer and your account there. The text of up to 20 messages listed here goes to Anthropic each time new ones appear. Everything else stays on this device."
-            : "Install Claude Code on this computer and sign in, then come back here.",
-        ),
-      );
-      if (drafting.available) {
-        const turnOn = button("Draft replies with Claude", "button button-secondary button-small", "on", () =>
-          setDrafting(true),
-        );
-        turnOn.id = "tidyDraftingOn";
-        turnOn.disabled = local.turningOn;
-        offer.append(turnOn);
-      }
-      section.append(offer);
-    }
-    if (open.length) {
+    const messages = local.plan.replies.map(row).filter(Boolean);
+    if (messages.length) {
       const list = make("ul", "tidy-list");
-      list.append(...open.map(replyCard));
+      list.append(...messages.map(replyCard));
       section.append(list);
     } else section.append(make("p", "tidy-empty", "Nobody is waiting for a reply."));
-    if (needless.length) {
-      const rest = make("div", "tidy-rest");
-      rest.append(make("strong", "", `${plural(needless.length, "message")} without a question for you`));
-      const list = make("ul", "tidy-rest-list");
-      needless.forEach((m) => {
-        const item = make("li");
-        item.append(
-          make("span", "", `${host.senderName(m.sender)}: ${m.subject}`),
-          button("Reply anyway", "text-button", `${m.id}:reply`, () => reply(m.id)),
-        );
-        list.append(item);
-      });
-      const ids = needless.filter((m) => !m.starred && writable(m.account_id)).map((m) => m.id);
-      const archive = button(`Archive ${ids.length === 1 ? "it" : `these ${ids.length}`}`, "button button-secondary button-small", "archive-rest", async () => {
-        host.uiLog?.("tidy-archive-rest", { count: ids.length });
-        await move([["archive", ids]], "Archived");
-        await load();
-      });
-      archive.disabled = !ids.length;
-      rest.append(list, archive);
-      section.append(rest);
-    }
     return section;
   }
 
   // ─── Pane ───
-  function render() {
+  function contents() {
+    if (local.asking) return consent();
+    if (mode() === "claude") return window.EmailTownSorted.ready() ? window.EmailTownSorted.render() : null;
+    if (!local.plan || local.plan.folder !== "inbox") return null;
+    const columns = make("div", "tidy-columns");
+    columns.append(clearOut(), replies());
+    return columns;
+  }
+  function render({ top = false } = {}) {
     if (!local.open) return;
     const body = $("tidyBody");
-    if (!local.plan || local.plan.folder !== "inbox") {
+    for (const pick of document.querySelectorAll("[data-tidy-mode]")) {
+      const on = pick.dataset.tidyMode === (local.asking ? "claude" : mode());
+      pick.classList.toggle("is-active", on);
+      pick.setAttribute("aria-pressed", String(on));
+      pick.disabled = local.switching;
+    }
+    const content = contents();
+    if (!content) {
       body.replaceChildren(make("p", local.error ? "form-error" : "tidy-empty", local.error || "Reading your Inbox…"));
       local.shown = "";
       return;
     }
     const focused = body.contains(document.activeElement) ? document.activeElement.dataset.tidyFocus : "";
-    const next = make("div", "tidy-columns");
+    const next = make("div", "tidy-content");
     if (local.error) next.append(make("p", "form-error", local.error));
-    next.append(clearOut(), replies());
+    next.append(content);
     if (next.outerHTML === local.shown) return; // nothing visible changed: keep the page as it is
     local.shown = next.outerHTML;
-    const top = body.scrollTop;
+    const at = top ? 0 : body.scrollTop;
     body.replaceChildren(next);
-    body.scrollTop = top;
+    body.scrollTop = at;
     if (focused) {
       const again = [...body.querySelectorAll("[data-tidy-focus]")].find((n) => n.dataset.tidyFocus === focused);
       if (again && !again.disabled) again.focus({ preventScroll: true });
@@ -516,6 +476,7 @@
   function close() {
     if (!local.open) return;
     local.open = false;
+    local.asking = false;
     pane.hidden = true;
     $("workspace").inert = false;
     $("tidyButton").setAttribute("aria-expanded", "false");
@@ -530,11 +491,18 @@
       if (!local.open || document.querySelector("dialog[open]")) return;
       event.stopImmediatePropagation();
       if (event.key === "Escape") close();
+      else if (mode() === "claude") window.EmailTownSorted.keydown(event);
     },
     true,
   );
   window.addEventListener("email-town-sent", (event) => {
-    if (event.detail?.replyTo && local.plan?.replies.includes(event.detail.replyTo)) setDone(event.detail.replyTo);
+    if (local.open && event.detail?.replyTo) setDone(event.detail.replyTo);
   });
-  window.EmailTownTidy = { changed };
+  document.querySelectorAll("[data-tidy-mode]").forEach((pick) =>
+    pick.addEventListener("click", () => choose(pick.dataset.tidyMode)),
+  );
+  window.EmailTownTidy = {
+    autoList, changed, load, render, close, reply, move, host, mail, make, button, plural, writable,
+    showing: (which) => local.open && mode() === which,
+  };
 })();

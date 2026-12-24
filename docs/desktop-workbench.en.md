@@ -93,7 +93,8 @@ email-town-labeler desktop --background
 For a fresh install use `uv tool install 'email-town-labeler[onnx,desktop]'`; to use this source checkout,
 use `uv tool install --editable '.[onnx,desktop]'`. The desktop extra provides OS credential-vault support
 for IMAP. Classification uses the model in `config.toml`, or `town-modernbert-int8` when it names none (downloaded
-once, 263 MB); mail content is not sent to a remote classifier. The desktop workbench is separate from
+once, 263 MB); mail content is not sent to a remote classifier unless you
+let [Claude sort your Inbox](privacy.md#sorted-by-claude). The desktop workbench is separate from
 the label-only CLI service.
 
 Repeated launches reopen the same process. Closing the browser does not stop it.
@@ -180,10 +181,24 @@ mail that may need you are never on this list. For a sender you always archive, 
 automatically**: its new mail of that category then goes to Archive as it arrives, while Email Town is open with
 the Inbox showing. Mail already there is not touched, a message you move back stays, and nothing is ever trashed
 automatically. These senders are listed under **Archived automatically** with a count and **Stop**. **Look further back** loads older mail, up to 1,000 messages per
-account. **May need a reply** lists Action needed, New sender and Other mail, newest 20 first. Turn on **Draft
-replies with Claude** (needs Claude Code, signed in) to have each one read and a reply drafted: **Edit and send**
-opens it in the editor, with [brackets] where you have to decide. This sends the text of those messages to
-Anthropic; see [Privacy](privacy.md#reply-drafts-by-claude).
+account. Mail from people and colleagues, security notices and anything the model is unsure
+about are not on this list either. **May need a reply** lists Action needed, New sender and Other mail, newest 20 first.
+
+**Let Claude sort it.** At the top of Tidy up, choose **Claude** instead of **This computer** (needs Claude Code,
+signed in). Claude goes through the Inbox and new mail as it arrives, and the page shows two tabs:
+
+- **Needs you**: replies first, each with a draft (**Edit and send** opens it in the editor, with [brackets] where
+  you have to decide), then things to do. Three or more alike from one sender are one entry. Beside it, **Worth
+  knowing**: read it and press **Done reading**.
+- **Sorted away**: one line per sender saying what it was about, to run your eye down. **Check these first** holds mail
+  from people and what Claude had to read to decide. Click a line for its messages; **Put back** returns them to the
+  Inbox and keeps that sender there. **All looks right** clears the list, so next time you see only what is new. Junk
+  waits under **For Trash** until you press **Move to Trash**.
+
+In Gmail accounts, mail that does not need you is archived without asking. In Microsoft and IMAP accounts, where
+Email Town cannot reliably put a message back later, it waits for **Archive**. Starred mail, mail you marked Action
+needed and senders you put back always stay. This sends mail to Anthropic; see
+[Privacy](privacy.md#sorted-by-claude).
 
 **Bundles.** In the Inbox, Newsletters, Promotions, Updates, Orders & bills and Travel each collapse into one
 row, placed where its newest message would be, with how many messages and how many unread, and the first
@@ -378,7 +393,7 @@ sending persist locally, including attachment bytes, without additional applicat
 and screenshots are part of the local machine's privacy boundary.
 
 The workbench data directory (`data_dir/workbench/`) stores, in `accounts.json`, registry connection settings
-(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories and when each was chosen, sender rules (a keyed hash of each address, never the address), completion flags (**No reply needed** in Tidy up) and revisions, your Tidy up choices (also hashed), the senders you archive automatically (name, address and category in readable form, so you can find and stop them), which categories are bundled and pane widths; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
+(including IMAP usernames) and hashed mailbox identities; in `workflow.sqlite`, account-scoped hashed message IDs, manual categories and when each was chosen, sender rules (a keyed hash of each address, never the address), completion flags (**No reply needed** in Tidy up) and revisions, your Tidy up choices (also hashed), the senders you archive automatically (name, address and category in readable form, so you can find and stop them), which categories are bundled and pane widths; in `sorted.sqlite`, if Claude sorts your Inbox, its decision per message and for 14 days the sender, subject, date and its few words; in `cache.sqlite`, the list cache; and for learning (`learning.sqlite`, `personal.json`), each model decision's scores and yes/no facts plus the personal head learned from your categories (numbers only, derived from your mail: keep them private). Explicitly saved drafts contain recipients, body and attachment content in the private local draft store
 (`mail/mail.sqlite`); operation receipts may include rejected SMTP recipient addresses for recovery. OAuth credentials
 (`accounts/`) and the private launch URL (`launch.json`) are private files; IMAP passwords use the OS vault. Logs exclude mail content.
 Read the full [privacy model](privacy.md).
