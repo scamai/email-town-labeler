@@ -34,6 +34,8 @@ contain breaking changes; they are called out.
   and each later block is predicted by a head fit only on the earlier ones; the head is used only if those
   predictions beat the model. `status` and `learn` say the score is on later signals. `learn --export` adds
   each signal's `recency` and `signal_ts`.
+- **Trash opens without a long wait.** Mail in Trash that has no category yet is no longer read in full to sort it,
+  which could use up a whole minute of Gmail's reading allowance per account. It reads **Not classified**, like Sent.
 
 ### Docs
 

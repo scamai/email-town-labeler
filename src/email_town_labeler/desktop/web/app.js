@@ -141,7 +141,7 @@
       model: "Local automatic",
       manual: "Local manual",
       pending: "Awaiting classification",
-      none: "Not classified (sent mail)",
+      none: "Not classified (Sent and Trash)",
       sender: "Your rule for this sender",
     })[source] || "Local category";
   function usableFocus(el = document.activeElement) {
@@ -439,7 +439,7 @@
   }
   // What the list shows. `omit` names one filter to ignore, for counts; any omit also keeps bundled
   // mail, since counts are about all of it ("bundle" ignores only the bundling).
-  // Mail awaiting classification and sent mail each have their own label.
+  // Mail awaiting classification and mail in Sent or Trash each have their own label.
   function categoryLabel(message) {
     if (message.source === "pending") return "Sorting…";
     if (message.source === "none") return "Not classified";
@@ -604,7 +604,7 @@
     };
     for (const message of filteredMessages("category")) {
       const current = message.category || "unknown";
-      // Sent mail counts in the folder's total but under no category: it is never classified.
+      // Sent and Trash count in the folder's total but under no category: they are not classified.
       for (const id of message.source === "none" ? ["all"] : [current, "all"]) {
         bump(id, "total");
         if (message.unread) bump(id, "unread");

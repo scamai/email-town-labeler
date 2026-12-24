@@ -225,7 +225,8 @@ Existing Gmail project labels supply categories directly. Messages without one u
 was unsure about. A class below its confidence bar (`[model] min_confidence`, 0.55 by default; `[policy] action_threshold` for Action
 needed) counts as none of these. Mail still waiting for the model is listed there too until
 it is classified (the reader says **Sorting…**); the category's tooltip counts it as awaiting classification.
-Your own Sent mail reads **Not classified** and is not counted under Other mail.
+Your own Sent mail, and mail in Trash that has no category yet, reads **Not classified** and is not counted under
+Other mail.
 Local overrides take precedence and are not written back to the provider.
 
 **The model learns from the categories you choose.** Each model decision keeps the model's scores over the
