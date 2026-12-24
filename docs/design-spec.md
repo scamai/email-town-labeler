@@ -412,9 +412,13 @@ rejected. A restart makes unfinished receipts unknown rather than replaying them
 an explicit account ID; replies must use the originating account. SMTP recipient-level partial
 results preserve drafts; successful cleanup atomically compares the latest saved draft.
 
-Mailbox actions are explicit read/unread, star/unstar, archive, trash and restore. One is automatic:
-archiving new mail of one sender and category after the user turns that on in Tidy up, at most once per
-message and never starred mail or a category that may need the user. No permanent
+Mailbox actions are explicit read/unread, star/unstar, archive, trash and restore. Two are automatic, both
+archive only, both off until the user turns them on, at most once per message, and never for starred mail or
+mail the user marked as needing them: archiving new mail of one sender and category, and archiving what Claude
+sorted as not needing the user. The second runs only for readers that can restore a message by its id
+(`restores_by_id`, Gmail), so every one of them can be put back from the page. The model's answer is limited in
+code (`desktop/sorting.py`): mail from a person leaves only after its text was read, is never offered for Trash,
+and an unsure, missing or unreadable answer leaves the message where it is. No permanent
 delete endpoint exists. IMAP uses server-advertised special-use folders and UID MOVE with
 UIDVALIDITY checks; servers without safe MOVE are rejected rather than using global EXPUNGE.
 Gmail writes use a one-shot fixed-origin HTTPS transport because httplib2 can replay POSTs

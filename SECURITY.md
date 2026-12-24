@@ -42,14 +42,15 @@ Anything that breaks the guarantees in [docs/privacy.md](docs/privacy.md), for e
 
 - mail content (subject, sender, addresses, snippet, body) written to logs, the database,
   exceptions or `status` / `doctor` output, or sent anywhere other than Google and, if you
-  chose the `ollama_choice` backend, your Ollama server, or, if you turned on reply drafts by Claude,
-  Anthropic ([what is sent](docs/privacy.md#reply-drafts-by-claude));
+  chose the `ollama_choice` backend, your Ollama server, or, if you let Claude sort your Inbox,
+  Anthropic ([what is sent](docs/privacy.md#sorted-by-claude));
 - `ollama_choice` sending mail text to a host other than this machine when you have not set
   `allow_remote_endpoint`, or a model package that can set it for you;
 - the update check sending more than [docs/privacy.md](docs/privacy.md#update-check) lists, or
   running from `run`, the Docker image's default command or its health check;
 - email-town-labeler modifying labels outside its own prefix, or archiving, deleting, sending or
-  marking mail read without your action, except archiving new mail from senders you turned on in Tidy up;
+  marking mail read without your action, except archiving new mail from senders you turned on in Tidy up, or mail
+  Claude sorted after you let it sort your Inbox;
 - token or client-secret exposure (wrong file permissions, leaking into logs or images);
 - a model package that can execute code, escape its directory on install, or bypass sha256
   verification;

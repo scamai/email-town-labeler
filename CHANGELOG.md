@@ -17,9 +17,13 @@ contain breaking changes; they are called out.
   you always archive: from then on its new mail of that category goes to Archive as it arrives, while Email Town is
   open. Never to Trash, never starred mail or mail that may need you, and a message you move back stays. Every
   such sender is listed in Tidy up with a count and **Stop**.
-- **Reply drafts by Claude (off by default).** If you turn it on in Tidy up, the Claude Code installed on your
-  computer writes a first draft for up to 20 of those messages at a time. **This sends their text to Anthropic under
-  your own account**; see [docs/privacy.md](docs/privacy.md#reply-drafts-by-claude).
+- **Let Claude sort your Inbox (off by default).** In Tidy up, choose **Claude** instead of **This computer**. The
+  Claude Code installed on your computer then says of each message whether it needs you, is worth knowing, or can
+  go. What can go is archived without asking (Gmail accounts; elsewhere you press **Archive**), what looks like
+  junk waits for **Move to Trash**, and replies come with a draft that is sent only when you press **Send**. **Sorted
+  away** shows all of it, one line per sender in a few words, to look over and put back; a sender you put back stays
+  in your Inbox. **This sends senders, subjects and dates, and the text of some messages, to Anthropic under your
+  own account**; see [docs/privacy.md](docs/privacy.md#sorted-by-claude).
 
 ### Changed
 
