@@ -252,7 +252,7 @@
     const from = make("p", "sorted-from", `${host.senderName(message.sender)} · ${day(need.date)} · ${message.subject}`);
     from.title = message.subject;
     words.append(make("strong", "", need.what || message.subject), from);
-    if (need.to === "reply" && drafted?.state !== "ready" && drafted?.state !== "error")
+    if (drafted?.state === "waiting")
       words.append(make("p", "field-help", "Claude is writing a draft…"));
     if (drafted?.state === "error") words.append(make("p", "form-error", drafted.message));
     if (drafted?.draft) words.append(make("p", "tidy-draft", drafted.draft));
@@ -263,10 +263,10 @@
           tidy.reply(need.id, drafted?.draft || ""),
         ),
       );
-      if (["ready", "error"].includes(drafted?.state))
-        actions.append(
-          button(drafted.draft ? "Write another" : "Try again", "text-button", `${need.id}:again`, () => draft(need.id, true)),
-        );
+      // Past the first MAX_DRAFTS nothing is written, or sent to Claude, until asked for.
+      const ask = !drafted ? "Draft a reply" : drafted.draft ? "Write another" : "Try again";
+      if (drafted?.state !== "waiting")
+        actions.append(button(ask, "text-button", `${need.id}:again`, () => draft(need.id, true)));
     }
     actions.append(openButton(need), archiveButton("Archive", [need.id], need.what || message.subject, `${need.id}:done`));
     if (need.to === "reply") words.append(actions);
@@ -396,8 +396,8 @@
     }
     const bar = make("div", "sorted-bar");
     bar.append(tabs);
-    if (view.trouble) {
-      const trouble = make("p", "form-error sorted-status", view.trouble);
+    if (view.not_returned) {
+      const trouble = make("p", "form-error sorted-status", `${plural(view.not_returned, "message")} could not be put back. Try again`);
       trouble.setAttribute("role", "alert");
       box.append(trouble);
     }

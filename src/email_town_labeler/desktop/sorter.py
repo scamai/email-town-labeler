@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from email.utils import parseaddr
 
 from . import claude, sorting
+from .providers import UNCONFIRMED
 from .sortlog import SortLog
 
 log = logging.getLogger("email_town_labeler.desktop")
@@ -36,7 +37,7 @@ class Sorter:
         self.jobs: dict[str, list[str]] = {}  # request id -> message keys archived by themselves
         self.returning: dict[str, list[str]] = {}  # request id -> message keys on their way back
         self.unread: dict[str, tuple[int, float]] = {}  # message key -> failed reads, and when to try again
-        self.trouble = ""  # what the last Put back could not do
+        self.not_returned = 0  # messages the last Put back could not move
 
     @property
     def on(self) -> bool:
@@ -109,7 +110,7 @@ class Sorter:
         snap, known = self.bench.snapshot(), self.log.rows()
         if snap["folder"] != "inbox":
             return
-        if self._settle(snap["messages"], known):
+        if self._settle(snap, known):
             known = self.log.rows()
         now = self.bench.state.clock()
         new = [
@@ -277,7 +278,8 @@ class Sorter:
             except ValueError:
                 continue  # already on its way: `finished` records it
             with self.bench.lock:
-                self.jobs.pop(request_id, None)
+                stayed = self.jobs.pop(request_id, [])
+            self.log.stayed(stayed)
 
     def finished(self, request_id: str, action: str, result: dict) -> None:
         """An outbox job ended: what really moved counts as archived, whoever asked for it."""
@@ -287,26 +289,29 @@ class Sorter:
         if action == "restore":
             self.log.keep(result["succeeded"])  # kept only once it really is back
             left = len(set(returning) - set(result["succeeded"]))
-            if returning:
-                self.trouble = (
-                    f"{left} message{'s' if left > 1 else ''} could not be put back. Try again"
-                    if left
-                    else ""
-                )
+            with self.bench.lock:
+                self.not_returned += left  # one Put back can take several jobs
             self._changed()
+        self.log.stayed([f["id"] for f in result["failed"] if f["error"] != UNCONFIRMED] if by_itself else [])
         if action in ("archive", "trash") and result["succeeded"]:
             self.log.moved(result["succeeded"])
             if not by_itself:  # you moved it: nothing to look over
                 self.log.seen(result["succeeded"])
             self._changed()
 
-    def _settle(self, messages: list[dict], known: dict) -> bool:
+    def _settle(self, snap: dict, known: dict) -> bool:
         """Compare with the Inbox. Only a list read after the move says anything: one shown from before it, or
         from the disk cache while offline, still holds what has left.
 
         Archived mail that is there again was moved back by you, here or in another mail app. Mail that is gone
-        after an archive whose result never came back was archived after all."""
-        there = {m["id"] for m in messages}
+        after an archive whose result never came back was archived after all, unless it is older than what a
+        long Inbox lists."""
+        there = {m["id"] for m in snap["messages"]}
+        since = {a["id"]: 0 for a in snap["accounts"]}
+        for account in snap["accounts"]:
+            if account["truncated"]:
+                dates = [m["date"] for m in snap["messages"] if m["account_id"] == account["id"]]
+                since[account["id"]] = min(dates, default=float("inf"))
         with self.bench.lock:
             listed = dict(self.bench.inbox_listed)
             there |= set(self.bench.messages)  # with those hidden while their own move is waiting
@@ -316,6 +321,8 @@ class Sorter:
             if row["moved"] and key in there and row["moved"] < read_at - SETTLED:
                 back.append(key)
             elif 0 < row["tried"] < read_at and not row["moved"] and key not in there:
+                if row["date"] < since.get(row["account_id"], float("inf")):
+                    continue
                 gone.append(key)
         self.log.keep(back)
         self.log.moved(gone)
@@ -340,7 +347,7 @@ class Sorter:
         fresh = {k: v for k, v in named.items() if k not in self.log.stays()}
         self.log.set_stays(fresh)
         self.log.keep([r["id"] for r in rows if not r["moved"]])
-        self.trouble = ""
+        self.not_returned = 0
         for start in range(0, len(gone), PER_ACTION):
             chunk, request_id = gone[start : start + PER_ACTION], str(uuid.uuid4())
             ids = [r["id"] for r in chunk]
@@ -406,7 +413,7 @@ class Sorter:
         return {
             "folder": snap["folder"],
             "status": self.brief(),
-            "trouble": self.trouble,
+            "not_returned": self.not_returned,
             "available": claude.find_claude() is not None,
             "needs": sorting.needs(needs, own),
             "drafts": drafts,

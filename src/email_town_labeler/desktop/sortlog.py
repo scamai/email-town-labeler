@@ -72,9 +72,17 @@ class SortLog:
     def seen(self, ids) -> None:
         self._set("seen=1", ids)
 
+    def stayed(self, ids) -> None:
+        """The archive certainly did not happen."""
+        self._set("tried=0", ids)
+
     def keep(self, ids) -> None:
-        """Back in the Inbox because you said so: never sorted away again."""
-        self._set("\"to\"='kept', moved=0, seen=1", ids)
+        """Back in the Inbox because you said so: never sorted away again. What needs you still does."""
+        self._set(
+            "\"to\"=CASE WHEN \"to\" IN ('reply','do','unsure') THEN \"to\" ELSE 'kept' END, "
+            "moved=0, tried=0, seen=1",
+            ids,
+        )
 
     def stays(self) -> dict[str, str]:
         with self.lock, self._connect() as db:

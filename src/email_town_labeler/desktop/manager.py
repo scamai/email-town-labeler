@@ -29,6 +29,7 @@ from .learning import Learner
 from .mail import FOLDERS, MAIL_ACTIONS, MailStore, compose_data, recipient_headers
 from .providers import (
     MICROSOFT_TOKEN,
+    UNCONFIRMED,
     ImapReader,
     ProviderError,
     create_reader,
@@ -1300,9 +1301,7 @@ class Workbench:
                 result["failed"].append(
                     {
                         "id": key,
-                        "error": safe_error(exc)
-                        if isinstance(exc, ProviderError)
-                        else "Result not confirmed. Refresh the original mailbox before retrying.",
+                        "error": safe_error(exc) if isinstance(exc, ProviderError) else UNCONFIRMED,
                     }
                 )
             self.mail_store.finish(request_id, result)

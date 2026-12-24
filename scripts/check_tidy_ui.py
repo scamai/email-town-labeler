@@ -107,7 +107,8 @@ class Mailbox:
 
 def fake_ask(_system, data, *, timeout):
     if isinstance(data, dict):
-        return json.dumps({"needs_reply": True, "why": "", "draft": DRAFTS[data["subject"]]})
+        fake_ask.drafted.append(data["subject"])
+        return json.dumps({"needs_reply": True, "why": "", "draft": DRAFTS.get(data["subject"], "Yes.")})
     if fake_ask.broken:
         raise claude.ClaudeError(
             "Claude could not answer. Check that Claude Code is signed in and has usage left"
@@ -319,13 +320,26 @@ def by_claude(page, manager, mailbox, shot):
     wait_for(lambda: mailbox.folders["r3"] == "archive", "archive what is done")
     assert len(mailbox.sent) == 1
 
+    # Only the first 20 replies are drafted by themselves; the rest wait to be asked, and do not look busy.
+    asked = len(fake_ask.drafted)
+    for n in range(24):
+        mailbox.arrive(f"q{n}", "Dana Example", "action_needed", f"Question {n}")
+    manager._refresh()
+    expect(needs).to_have_count(26)
+    expect(page.get_by_role("button", name="Draft a reply")).to_have_count(4)
+    expect(page.get_by_text("Claude is writing a draft")).to_have_count(0)
+    assert len(fake_ask.drafted) - asked == 20
+    page.get_by_role("button", name="Draft a reply").first.click()
+    expect(page.get_by_role("button", name="Draft a reply")).to_have_count(3)
+    records = len(manager.sorter.log.rows())
+
     # Back to this computer: the mail stays where it is, and so does the record of what Claude did.
     page.locator("[data-tidy-mode=local]").click()
     expect(page.locator("#tidyClean")).to_be_visible()
     page.locator("[data-tidy-mode=claude]").click()
     page.locator("#sortingOn").click()
     expect(tabs.nth(0)).to_be_visible()
-    assert len(manager.sorter.log.rows()) == 23 and len(mailbox.sent) == 1
+    assert len(manager.sorter.log.rows()) == records and len(mailbox.sent) == 1
 
 
 def flow(browser, out, engine, theme, width, steps):
@@ -365,7 +379,7 @@ def main() -> int:
     if unknown := set(engines) - set(ENGINES):
         print(f"unknown engine {sorted(unknown)}; choose from {', '.join(ENGINES)}")
         return 2
-    fake_ask.broken = False
+    fake_ask.broken, fake_ask.drafted = False, []
     claude.ask, claude.find_claude = fake_ask, lambda: "/fixture/claude"
     out, ran = Path(tempfile.mkdtemp(prefix="email-town-tidy-ui-")), 0
     with sync_playwright() as playwright:

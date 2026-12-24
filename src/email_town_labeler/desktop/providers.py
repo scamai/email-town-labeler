@@ -27,6 +27,9 @@ from ..taxonomy import LABEL_CLASSES
 from .accounts import password_store
 from .mail import FOLDERS, MAX_ATTACHMENTS, addresses, mime_details, mime_message
 
+# Shown for a write that may or may not have reached the mailbox.
+UNCONFIRMED = "Result not confirmed. Refresh the original mailbox before retrying."
+
 
 class ProviderError(Exception):
     """Safe, deliberately content-free user-facing error."""

@@ -9,6 +9,7 @@ import pytest
 from email_town_labeler.config import Paths
 from email_town_labeler.desktop import claude, sorting
 from email_town_labeler.desktop.manager import Workbench
+from email_town_labeler.desktop.providers import ProviderError
 from email_town_labeler.desktop.sortlog import KEEP_DAYS, SortLog
 
 SHOP, BOT = "Shop <shop@store.example>", "Bot <bot@ci.example>"
@@ -393,11 +394,11 @@ def test_a_put_back_that_fails_stays_on_the_page_and_can_be_tried_again(box):
     settle(box.bench, refresh=False)
     settle(box.bench)
     assert names(sorter.view()["archived"]) == ["Build passed", "Minutes"]
-    assert sorter.view()["trouble"].startswith("2 messages could not be put back")
+    assert sorter.view()["not_returned"] == 2
     box.live.fail = False
     sorter.keep(ids)
     settle(box.bench, refresh=False)
-    assert sorter.view()["archived"] == [] and sorter.view()["trouble"] == ""
+    assert sorter.view()["archived"] == [] and sorter.view()["not_returned"] == 0
     assert box.live.at["build"] == box.live.at["note"] == "inbox"
 
 
@@ -408,6 +409,66 @@ def test_more_than_one_action_can_take_are_put_back_together(box, monkeypatch):
     assert box.bench.sorter.keep(ids)["put_back"] == 2
     settle(box.bench, refresh=False)
     assert box.live.at["build"] == box.live.at["note"] == "inbox"
+
+
+def test_one_failed_part_of_a_put_back_is_not_hidden_by_the_next(box, monkeypatch):
+    monkeypatch.setattr("email_town_labeler.desktop.sorter.PER_ACTION", 1)
+    turn_on(box)
+    ids = [i["id"] for line in box.bench.sorter.view()["archived"] for i in line["items"]]
+    real, calls = box.live.mutate, []
+
+    def first_fails(self, provider_id, action):
+        calls.append(provider_id)
+        if len(calls) == 1:
+            raise OSError("offline")
+        real(self, provider_id, action)
+
+    monkeypatch.setattr(box.live, "mutate", first_fails)
+    box.bench.sorter.keep(ids)
+    settle(box.bench, refresh=False)
+    assert box.bench.sorter.view()["not_returned"] == 1
+
+
+def test_mail_pushed_out_of_a_long_list_is_not_called_archived(box, monkeypatch):
+    box.live.fail = True
+    turn_on(box)
+    real = box.live.list
+
+    def newest(self, limit, folder="inbox"):
+        rows, _ = real(self, limit, folder)
+        return [r for r in rows if r["internal_date"] > 3_000], True  # "build" and "outage" are older
+
+    monkeypatch.setattr(box.live, "list", newest)
+    box.clock[0] += 60
+    settle(box.bench)
+    view = box.bench.sorter.view()
+    assert view["archived"] == view["know"] == [] and box.live.at["build"] == "inbox"
+
+
+def test_an_archive_that_certainly_failed_is_not_later_called_archived(box, monkeypatch):
+    def refused(_self, _provider_id, _action):
+        raise ProviderError("Reconnect this account")
+
+    monkeypatch.setattr(box.live, "mutate", refused)
+    turn_on(box)
+    box.live.at["build"] = "trash"  # you deleted it elsewhere
+    box.clock[0] += 60
+    settle(box.bench)
+    assert box.bench.sorter.view()["archived"] == []
+
+
+def test_a_reply_you_trashed_and_restored_still_needs_you(box):
+    turn_on(box)
+    before = box.bench.sorter.view()["needs"][0]
+    key = before["items"][0]["id"]
+    selected = [dict(box.bench.messages[key])]
+    for n, action in enumerate(("trash", "restore")):
+        request_id = str(n) * 20
+        box.bench.mail_store.reserve(request_id, {"action": action, "ids": [key]})
+        box.bench._enqueue(request_id, action, selected)
+        settle(box.bench, refresh=False)
+    settle(box.bench)
+    assert before["to"] == "reply" and box.bench.sorter.view()["needs"][0]["items"][0]["id"] == key
 
 
 def test_an_inbox_shown_from_before_the_move_is_not_mail_you_put_back(box, monkeypatch):
@@ -450,6 +511,7 @@ def test_turning_it_off_cancels_what_still_waits(box):
     box.bench.sorter.turn("local")
     assert not box.bench.outbox and box.live.moves == [] and not box.bench.sorter.jobs
     assert len(box.bench.snapshot()["messages"]) == len(MAIL)
+    assert not any(r["tried"] for r in box.bench.sorter.log.rows().values())
 
 
 def test_what_left_after_it_was_turned_off_or_without_an_answer_is_still_recorded(box):
