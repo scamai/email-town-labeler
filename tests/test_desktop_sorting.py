@@ -70,7 +70,23 @@ def test_your_own_personal_address_does_not_make_the_mail_service_your_organisat
     ],
 )  # fmt: skip
 def test_what_must_be_read_before_it_is_decided(answer, sender, expected):
-    assert sorting.must_read(answer, sender, OWN) is expected
+    assert sorting.must_read(answer, sender, OWN, bulk=True) is expected
+
+
+@pytest.mark.parametrize(
+    ("sender", "bulk", "read_first"),
+    [
+        ("Alice <alice@client.example>", False, True),  # a customer: an unknown organisation, but a person
+        ("Alice <alice@client.example>", True, False),
+        ("Shop <no-reply@store.example>", False, False),
+        (DANA, True, True), ("Kim <kim@yahoo.co.uk>", True, True), ("Kim <kim@live.nation.example>", True, False),
+    ],
+)  # fmt: skip
+def test_mail_leaves_unread_only_when_a_program_plainly_sent_it(sender, bulk, read_first):
+    for to in ("archive", "trash", "know"):
+        assert sorting.must_read(verdict(to), sender, OWN, bulk) is read_first
+        left_alone = sorting.settle(verdict(to), sender, OWN, read=False, bulk=bulk)["to"] == "unsure"
+        assert left_alone is read_first
 
 
 @pytest.mark.parametrize(
@@ -89,7 +105,7 @@ def test_what_must_be_read_before_it_is_decided(answer, sender, expected):
     ],
 )
 def test_what_an_answer_may_do(answer, sender, read, expected):
-    result = sorting.settle(answer, sender, OWN, read=read)
+    result = sorting.settle(answer, sender, OWN, read=read, bulk=True)
     assert (result["to"], result["read"]) == (expected, read)
 
 
@@ -160,7 +176,7 @@ class Mailbox:
     def list(self, _limit, folder="inbox"):
         return [
             {"provider_id": k, "headers": {"subject": s, "from": f}, "internal_date": 1_000 * n, "category": "updates",
-             "label_ids": ["STARRED"] if k in self.stars else []}
+             "label_ids": ["STARRED"] * (k in self.stars) + ["CATEGORY_UPDATES"] * (f in (SHOP, BOT))}
             for n, (k, (f, s, _to)) in enumerate(self.mail.items(), 1) if self.at[k] == folder
         ], False  # fmt: skip
 
@@ -285,8 +301,32 @@ def test_text_is_sent_only_for_mail_from_people_and_answers(box):
 def test_mail_whose_text_cannot_be_read_stays(box, monkeypatch):
     monkeypatch.setattr(box.live, "detail", lambda _self, _pid: (_ for _ in ()).throw(OSError("offline")))
     turn_on(box)
+    sorter = box.bench.sorter
     assert ("note", "archive") not in box.live.moves
-    assert {n["to"] for n in box.bench.sorter.view()["needs"]} == {"do", "unsure"}
+    assert {n["to"] for n in sorter.view()["needs"]} == {"do"} and sorter.view()["waiting"] == 2
+    for _ in range(2):  # the third time it is given up, and says so
+        box.clock[0] += 61
+        settle(box.bench)
+    assert {n["to"] for n in sorter.view()["needs"]} == {"do", "unsure"} and sorter.view()["waiting"] == 0
+
+
+def test_a_text_that_could_not_be_read_for_a_moment_is_tried_again(box, monkeypatch):
+    with monkeypatch.context() as busy:
+        busy.setattr(box.live, "detail", lambda _self, _pid: (_ for _ in ()).throw(OSError("busy")))
+        settle(box.bench)
+        box.bench.sorter.turn("claude")
+        settle(box.bench, refresh=False)
+    box.clock[0] += 61
+    settle(box.bench)
+    assert box.live.at["note"] == "archive"
+    assert [n["to"] for n in box.bench.sorter.view()["needs"]] == ["reply", "do"]
+
+
+def test_a_customer_at_an_unknown_organisation_is_read_before_anything_happens(box):
+    box.live.mail["alice"] = ("Alice <alice@client.example>", "Our contract", "trash")
+    box.live.at["alice"] = "inbox"
+    turn_on(box)
+    assert "Our contract" in [i["subject"] for i in box.asked[1]]
 
 
 def test_starred_mail_your_own_action_needed_and_senders_asked_to_stay_never_leave(box):
@@ -295,7 +335,7 @@ def test_starred_mail_your_own_action_needed_and_senders_asked_to_stay_never_lea
     ids = {m["subject"]: k for k, m in box.bench.messages.items()}
     box.bench.state.edit([ids["Outage over"]], "category", "action_needed")
     box.bench.sorter.log.set_stays(
-        {box.bench.sorter._stays_key(SAM): "Sam", box.bench.sorter._stays_key(SHOP): "Shop"}
+        {box.bench.sorter.stays_key(SAM): "Sam", box.bench.sorter.stays_key(SHOP): "Shop"}
     )
     turn_on(box)
     assert box.live.moves == []
@@ -342,6 +382,101 @@ def test_put_back_returns_the_mail_and_its_sender_stays_until_let_go(box):
     for bad in ([], ["x"], None, "x"):
         with pytest.raises(ValueError):
             box.bench.sorter.keep(bad)
+
+
+def test_a_put_back_that_fails_stays_on_the_page_and_can_be_tried_again(box):
+    turn_on(box)
+    sorter = box.bench.sorter
+    ids = [i["id"] for line in sorter.view()["archived"] for i in line["items"]]
+    box.live.fail = True
+    sorter.keep(ids)
+    settle(box.bench, refresh=False)
+    settle(box.bench)
+    assert names(sorter.view()["archived"]) == ["Build passed", "Minutes"]
+    assert sorter.view()["trouble"].startswith("2 messages could not be put back")
+    box.live.fail = False
+    sorter.keep(ids)
+    settle(box.bench, refresh=False)
+    assert sorter.view()["archived"] == [] and sorter.view()["trouble"] == ""
+    assert box.live.at["build"] == box.live.at["note"] == "inbox"
+
+
+def test_more_than_one_action_can_take_are_put_back_together(box, monkeypatch):
+    monkeypatch.setattr("email_town_labeler.desktop.sorter.PER_ACTION", 1)
+    turn_on(box)
+    ids = [i["id"] for line in box.bench.sorter.view()["archived"] for i in line["items"]]
+    assert box.bench.sorter.keep(ids)["put_back"] == 2
+    settle(box.bench, refresh=False)
+    assert box.live.at["build"] == box.live.at["note"] == "inbox"
+
+
+def test_an_inbox_shown_from_before_the_move_is_not_mail_you_put_back(box, monkeypatch):
+    turn_on(box)
+    stale = {k: dict(r) for k, r in box.bench.messages.items()}
+    for key, row in box.bench.sorter.log.rows().items():
+        stale.setdefault(
+            key,
+            next(iter(stale.values())) | {k: row[k] for k in ("id", "account_id", "provider_id", "subject")},
+        )
+    box.clock[0] += 3600
+    monkeypatch.setattr(box.live, "list", lambda *_a, **_k: (_ for _ in ()).throw(OSError("offline")))
+    box.bench.messages = stale  # as the disk cache or a folder switch can show it
+    settle(box.bench)
+    assert names(box.bench.sorter.view()["archived"]) == ["Build passed", "Minutes"]
+
+
+def test_archiving_while_another_folder_is_open_leaves_no_ghost_in_the_inbox(box):
+    settle(box.bench)
+    key = next(k for k, m in box.bench.messages.items() if m["subject"] == "Sale")
+    selected = [dict(box.bench.messages[key])]
+    box.bench.change_folder("archive")
+    settle(box.bench, refresh=False)
+    box.bench.mail_store.reserve("c" * 20, {"action": "archive", "ids": [key]})
+    box.bench._enqueue("c" * 20, "archive", selected)
+    settle(box.bench, refresh=False)
+    assert box.live.at["ad"] == "archive" and key not in box.bench.folder_rows["inbox"]
+
+
+def test_turning_it_off_cancels_what_still_waits(box):
+    box.bench.undo_seconds = 30
+    settle(box.bench)
+    box.bench.sorter.turn("claude")
+    deadline = threading.Event()
+    for _ in range(100):
+        if box.bench.sorter.jobs and box.bench.sorter.status["state"] == "idle":
+            break
+        deadline.wait(0.02)
+    assert box.bench.sorter.jobs
+    box.bench.sorter.turn("local")
+    assert not box.bench.outbox and box.live.moves == [] and not box.bench.sorter.jobs
+    assert len(box.bench.snapshot()["messages"]) == len(MAIL)
+
+
+def test_what_left_after_it_was_turned_off_or_without_an_answer_is_still_recorded(box):
+    settle(box.bench)
+    real = box.live.mutate
+
+    def lost(self, provider_id, action):
+        real(self, provider_id, action)
+        raise OSError("the answer was lost")
+
+    box.live.mutate = lost
+    turn_on(box)
+    assert box.live.at["build"] == "archive"
+    box.clock[0] += 60
+    settle(box.bench)
+    assert names(box.bench.sorter.view()["archived"]) == ["Build passed", "Minutes"]
+    # And one already on its way when Claude is turned off.
+    box.live.mutate = real
+    box.live.mail["b2"], box.live.at["b2"] = (BOT, "Build 2 passed", "archive"), "inbox"
+    box.bench.sorter.finished, finish = (
+        (lambda *a: (box.bench.sorter.turn("local"), finish(*a))),
+        box.bench.sorter.finished,
+    )
+    settle(box.bench)
+    del box.bench.sorter.finished
+    assert box.bench.prefs["sorting"] == "local"
+    assert "Build 2 passed" in names(box.bench.sorter.view()["archived"])
 
 
 def test_mail_moved_back_in_another_app_is_left_there(box):
@@ -489,6 +624,28 @@ def test_senders_archived_automatically_are_listed_here_too(box):
     box.bench.set_auto_archive({"id": build, "on": True})
     turn_on(box)
     assert [r["name"] for r in box.bench.sorter.view()["auto"]] == ["Bot (bot@ci.example)"]
+
+
+def test_a_sender_you_asked_to_stay_is_not_archived_by_an_older_automatic_rule(box):
+    settle(box.bench)
+    build = next(k for k, m in box.bench.messages.items() if m["subject"] == "Build passed")
+    box.bench.set_auto_archive({"id": build, "on": True})
+    later = (NOW + 60) * 1000
+    listed = box.live.list
+    box.live.list = lambda self, limit, folder="inbox": (
+        [
+            r | ({"internal_date": later} if r["provider_id"].startswith("new") else {})
+            for r in listed(self, limit, folder)[0]
+        ],
+        False,
+    )
+    for name, stays in (("new1", True), ("new2", False)):
+        box.bench.sorter.log.set_stays({box.bench.sorter.stays_key(BOT): "Bot"})
+        if not stays:
+            box.bench.sorter.log.drop_stays(box.bench.sorter.stays_key(BOT))
+        box.live.mail[name], box.live.at[name] = (BOT, name, "archive"), "inbox"
+        settle(box.bench)
+        assert (box.live.at[name] == "inbox") is stays
 
 
 def test_drafts_come_only_while_claude_sorts(box):

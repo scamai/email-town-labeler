@@ -55,6 +55,7 @@ SORTED = {
 
 class Mailbox:
     restores_by_id = True
+    refuse = None  # an action the mailbox fails
 
     def __init__(self, account):
         self.address = "me@own.example"
@@ -95,6 +96,8 @@ class Mailbox:
         }
 
     def mutate(self, provider_id, action):
+        if action == self.refuse:
+            raise OSError("offline")
         self.folders[provider_id] = {"restore": "inbox"}.get(action, action)
 
     def send(self, data, original=None):
@@ -268,6 +271,17 @@ def by_claude(page, manager, mailbox, shot):
     page.locator("#toast button").click()
     expect(page.locator("#toast")).to_contain_text("still sorts new mail")
     expect(page.locator(".sorted-foot")).not_to_contain_text("Build Bot")
+
+    # A put back the mailbox refuses says so and leaves the message listed.
+    mailbox.refuse = "restore"
+    page.get_by_role("button", name="Put back: Build 406 passed").click()
+    expect(page.locator(".sorted-status")).to_contain_text("1 message could not be put back")
+    expect(page.get_by_role("button", name="Put back: Build 406 passed")).to_be_enabled()
+    assert mailbox.folders["b6"] == "archive"
+    mailbox.refuse = None
+    page.get_by_role("button", name="Put back: Build 406 passed").click()
+    wait_for(lambda: mailbox.folders["b6"] == "inbox", "put back at the second try")
+    expect(page.locator(".sorted-status")).to_have_count(0)
 
     # The keyboard goes from line to line.
     lines.nth(0).locator(".sorted-toggle").focus()

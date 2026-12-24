@@ -86,6 +86,8 @@ BODY_CACHE = 300  # bodies kept in memory: the loaded inbox plus what was prefet
 PREFETCH_MAX = 8  # bodies one /api/prefetch may ask for (the next few around the open message)
 # A preview waits this long for a busy account instead of failing while the list syncs.
 PREVIEW_WAIT = 20
+# Gmail's own tabs for mail that programs send; other providers have nothing like it.
+BULK_LABELS = frozenset({"CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_SOCIAL"})
 LEAVES_FOLDER = ("trash", "archive", "restore")  # mail actions that take a message out of the open folder
 # Archive and Trash wait this long before reaching the mailbox, so Undo can take them back without a provider
 # round trip (Gmail's Undo works the same way). Quitting sends them at once. Send is held the same way.
@@ -173,6 +175,7 @@ class Workbench:
         # Set once an account's first list of this process is in; previews of cached rows wait for it.
         self.synced = {}
         self.folder_rows = {}
+        self.inbox_listed = {}  # account -> when its Inbox was last read from the mailbox (not the cache)
         self.readers, self.messages, self.account_status = {}, {}, {}
         # Accounts whose sign-in Google ended: the 60 s check skips them (each try is one more rejected token
         # refresh and one more warning) until Refresh, enabling or reconnecting the account asks again.
@@ -608,6 +611,8 @@ class Workbench:
                 self._log_flag_changes(folder, incoming)
                 self.messages = {k: v for k, v in self.messages.items() if v["account_id"] != aid}
                 self.messages.update(incoming)
+                if folder == "inbox":
+                    self.inbox_listed[aid] = self.state.clock()
                 self.synced.setdefault(aid, threading.Event()).set()
                 self.account_status[aid].update(
                     status="classifying",
@@ -681,6 +686,7 @@ class Workbench:
                 "category": category,
                 "done": False,
                 "unread": unread,
+                "bulk": not BULK_LABELS.isdisjoint(rec.get("label_ids", [])),
                 "starred": "STARRED" in rec.get("label_ids", []),
                 "source": source,
                 "confidence": prediction[1] if prediction else old.get("confidence") if stale else None,
@@ -1280,7 +1286,8 @@ class Workbench:
                         self.epochs[aid] = self.epochs.get(aid, 0) + 1
                         if action in LEAVES_FOLDER:
                             self.bodies.pop(key, None)
-                            self.messages.pop(key, None)
+                            for table in (self.messages, *self.folder_rows.values()):
+                                table.pop(key, None)
                         elif key in self.messages:  # a read or star leaves the body as it was: keep it
                             field = "unread" if action in ("read", "unread") else "starred"
                             self.messages[key][field] = action in ("unread", "star")
@@ -1496,9 +1503,13 @@ class Workbench:
             a["id"] for a in snap["accounts"]
             if a["enabled"] and a["status"] == "ready" and a["capabilities"].get("write")
         }  # fmt: skip
-        due = {}
+        stays, due = self.sorter.log.stays(), {}
         for row in snap["messages"]:
-            if row["account_id"] not in ready or row["starred"]:
+            if (
+                row["account_id"] not in ready
+                or row["starred"]
+                or self.sorter.stays_key(row["sender"]) in stays
+            ):
                 continue
             rule = rules.get(self._tidy_key(row))
             if rule and row["date"] >= rule["since"]:

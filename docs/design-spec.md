@@ -417,7 +417,8 @@ archive only, both off until the user turns them on, at most once per message, a
 mail the user marked as needing them: archiving new mail of one sender and category, and archiving what Claude
 sorted as not needing the user. The second runs only for readers that can restore a message by its id
 (`restores_by_id`, Gmail), so every one of them can be put back from the page. The model's answer is limited in
-code (`desktop/sorting.py`): mail from a person leaves only after its text was read, is never offered for Trash,
+code (`desktop/sorting.py`): mail leaves unread only when a program plainly sent it, mail from personal addresses and the user's own
+organisation is never offered for Trash,
 and an unsure, missing or unreadable answer leaves the message where it is. No permanent
 delete endpoint exists. IMAP uses server-advertised special-use folders and UID MOVE with
 UIDVALIDITY checks; servers without safe MOVE are rejected rather than using global EXPUNGE.

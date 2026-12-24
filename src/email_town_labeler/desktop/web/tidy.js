@@ -227,7 +227,7 @@
     const points = make("ul");
     (can
       ? [
-          "Claude gets the sender, subject and date of the mail in your Inbox. It gets the text too when a person wrote it, when the subject is not enough, and when it drafts a reply.",
+          "Claude gets the sender, subject and date of the mail in your Inbox. It gets the text too unless a program plainly sent it, when the subject is not enough, and when it drafts a reply.",
           "That goes to Anthropic through the Claude Code on this computer, under your own account and its limits.",
           "Mail you do not need to see is archived without asking. You can look it over and put it back.",
           "Nothing goes to Trash and nothing is sent until you press.",

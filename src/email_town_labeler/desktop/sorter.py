@@ -19,7 +19,9 @@ from .sortlog import SortLog
 
 log = logging.getLogger("email_town_labeler.desktop")
 PER_RUN = 1000  # the most the Inbox window can hold
+PER_ACTION = 500  # messages one mail action may take
 RETRY_AFTER = 600  # seconds before asking again by itself after Claude failed
+READ_TRIES, READ_PAUSE = 3, 60  # a text that could not be read: tries, and seconds between them
 SETTLED = 120  # seconds after which an archived message seen in the Inbox was put there by the user
 
 
@@ -32,6 +34,9 @@ class Sorter:
         self.status = {"state": "idle", "done": 0, "total": 0, "message": ""}
         self.revision, self.failed_at = 0, None
         self.jobs: dict[str, list[str]] = {}  # request id -> message keys archived by themselves
+        self.returning: dict[str, list[str]] = {}  # request id -> message keys on their way back
+        self.unread: dict[str, tuple[int, float]] = {}  # message key -> failed reads, and when to try again
+        self.trouble = ""  # what the last Put back could not do
 
     @property
     def on(self) -> bool:
@@ -56,6 +61,8 @@ class Sorter:
             self.bench.prefs = self.bench.prefs | self.bench.state.set_sorting(mode)
             if mode == "local":
                 self.bench.reply_drafts.clear()
+        if mode == "local":
+            self._cancel()
         self.failed_at = None
         self._changed(state="idle", message="")
         log.info("Inbox sorted by: %s", mode)
@@ -67,7 +74,7 @@ class Sorter:
         addresses = {str(getattr(r, "address", "")).lower() for r in list(self.bench.readers.values())}
         return sorting.own_domains(addresses)
 
-    def _stays_key(self, sender: str) -> str:
+    def stays_key(self, sender: str) -> str:
         name, address = parseaddr(sender)
         return self.bench.state.sender_key(address + "\0" + name.casefold())
 
@@ -102,8 +109,12 @@ class Sorter:
         snap, known = self.bench.snapshot(), self.log.rows()
         if snap["folder"] != "inbox":
             return
-        self._put_back_elsewhere(snap["messages"], known)
-        new = [m for m in snap["messages"] if m["id"] not in known][:PER_RUN]
+        if self._settle(snap["messages"], known):
+            known = self.log.rows()
+        now = self.bench.state.clock()
+        new = [
+            m for m in snap["messages"] if m["id"] not in known and self.unread.get(m["id"], (0, 0))[1] <= now
+        ][:PER_RUN]
         if not new:
             return
         started = time.monotonic()
@@ -132,9 +143,13 @@ class Sorter:
     def _part(self, rows: list[dict]) -> None:
         own = self._own()
         first = self._ask(rows, None)
-        unread = [i for i, row in enumerate(rows) if sorting.must_read(first.get(i), row["sender"], own)]
+        unread = [
+            i
+            for i, row in enumerate(rows)
+            if sorting.must_read(first.get(i), row["sender"], own, self._bulk(row))
+        ]
         final = {
-            i: sorting.settle(first[i], row["sender"], own, read=False)
+            i: sorting.settle(first[i], row["sender"], own, read=False, bulk=self._bulk(row))
             for i, row in enumerate(rows)
             if i not in unread
         }
@@ -146,10 +161,26 @@ class Sorter:
             texts = self._texts([rows[i]["id"] for i in chunk])
             readable = [i for i in chunk if texts.get(rows[i]["id"])]
             answers = self._ask([rows[i] for i in readable], texts) if readable else {}
-            final = {i: sorting.settle(None, rows[i]["sender"], own, read=False) for i in chunk}
+            final = {
+                n: sorting.settle(None, rows[n]["sender"], own, read=False)
+                for n in chunk
+                if rows[n]["id"] in texts or self._give_up(rows[n]["id"])
+            }
             for n, i in enumerate(readable):
-                final[i] = sorting.settle(answers.get(n), rows[i]["sender"], own, read=True)
+                final[i] = sorting.settle(
+                    answers.get(n), rows[i]["sender"], own, read=True, bulk=self._bulk(rows[i])
+                )
             self._record(rows, final)
+
+    @staticmethod
+    def _bulk(row: dict) -> bool:
+        return bool(row.get("bulk"))
+
+    def _give_up(self, key: str) -> bool:
+        """A mailbox that was busy or offline for a moment: leave the message unsorted, to be tried again."""
+        tries = self.unread.get(key, (0, 0))[0] + 1
+        self.unread[key] = (tries, self.bench.state.clock() + READ_PAUSE)
+        return tries >= READ_TRIES
 
     def _ask(self, rows: list[dict], texts: dict[str, str] | None) -> dict[int, dict]:
         items = []
@@ -206,7 +237,7 @@ class Sorter:
     def _free_to_leave(self, message: dict, stays: dict) -> bool:
         """Never starred mail, mail you called Action needed yourself, or a sender you asked to stay."""
         yours = message["source"] in ("manual", "sender") and message["category"] == "action_needed"
-        return not message["starred"] and not yours and self._stays_key(message["sender"]) not in stays
+        return not message["starred"] and not yours and self.stays_key(message["sender"]) not in stays
 
     def _archive(self, ids: list[str]) -> None:
         """Asked once per message, right after it was first recorded: a failed or uncertain move is not repeated."""
@@ -227,36 +258,77 @@ class Sorter:
         ]
         if not due:
             return
+        self.log.tried(due)
         request_id = str(uuid.uuid4())
-        with self.bench.lock:
+        with self.bench.lock:  # together, so turning Claude off either stops this here or finds it in `jobs`
+            if not self.on:
+                return
             self.jobs[request_id] = due
-        log.info("sorted by Claude: archiving %d message(s)", len(due))
-        self.bench.mail_action({"action": "archive", "ids": due, "request_id": request_id})
+            log.info("sorted by Claude: archiving %d message(s)", len(due))
+            self.bench.mail_action({"action": "archive", "ids": due, "request_id": request_id})
+
+    def _cancel(self) -> None:
+        """Turned off: what has not reached the mailbox yet stays in the Inbox."""
+        with self.bench.lock:
+            waiting = list(self.jobs)
+        for request_id in waiting:
+            try:
+                self.bench.mail_undo(request_id)
+            except ValueError:
+                continue  # already on its way: `finished` records it
+            with self.bench.lock:
+                self.jobs.pop(request_id, None)
 
     def finished(self, request_id: str, action: str, result: dict) -> None:
         """An outbox job ended: what really moved counts as archived, whoever asked for it."""
         with self.bench.lock:
             by_itself = self.jobs.pop(request_id, None) is not None
-        if self.on and action in ("archive", "trash") and result["succeeded"]:
+            returning = self.returning.pop(request_id, [])
+        if action == "restore":
+            self.log.keep(result["succeeded"])  # kept only once it really is back
+            left = len(set(returning) - set(result["succeeded"]))
+            if returning:
+                self.trouble = (
+                    f"{left} message{'s' if left > 1 else ''} could not be put back. Try again"
+                    if left
+                    else ""
+                )
+            self._changed()
+        if action in ("archive", "trash") and result["succeeded"]:
             self.log.moved(result["succeeded"])
             if not by_itself:  # you moved it: nothing to look over
                 self.log.seen(result["succeeded"])
             self._changed()
 
-    def _put_back_elsewhere(self, messages: list[dict], known: dict) -> None:
-        """Archived mail that is in the Inbox again was moved back by you, here or in another mail app."""
-        old = int(self.bench.state.clock()) - SETTLED
-        back = [m["id"] for m in messages if 0 < known.get(m["id"], {}).get("moved", 0) < old]
-        if back:
-            self.log.keep(back)
+    def _settle(self, messages: list[dict], known: dict) -> bool:
+        """Compare with the Inbox. Only a list read after the move says anything: one shown from before it, or
+        from the disk cache while offline, still holds what has left.
+
+        Archived mail that is there again was moved back by you, here or in another mail app. Mail that is gone
+        after an archive whose result never came back was archived after all."""
+        there = {m["id"] for m in messages}
+        with self.bench.lock:
+            listed = dict(self.bench.inbox_listed)
+            there |= set(self.bench.messages)  # with those hidden while their own move is waiting
+        back, gone = [], []
+        for key, row in known.items():
+            read_at = listed.get(row["account_id"], 0)
+            if row["moved"] and key in there and row["moved"] < read_at - SETTLED:
+                back.append(key)
+            elif 0 < row["tried"] < read_at and not row["moved"] and key not in there:
+                gone.append(key)
+        self.log.keep(back)
+        self.log.moved(gone)
+        if back or gone:
             self._changed()
+        return bool(back or gone)
 
     def keep(self, ids) -> dict:
         """Put archived mail back in the Inbox, or keep mail that was waiting for Trash; its sender stays too."""
         known = self.log.rows()
         rows = [known[i] for i in dict.fromkeys(ids) if i in known] if isinstance(ids, list) else []
-        if not rows or len(rows) > 500:
-            raise ValueError("Choose 1–500 sorted messages")
+        if not rows:
+            raise ValueError("Choose sorted messages")
         gone = [r for r in rows if r["moved"]]
         for row in gone:
             reader = self.bench.readers.get(row["account_id"])
@@ -264,20 +336,23 @@ class Sorter:
                 raise ValueError(
                     "Email Town cannot put this back by itself. Open Archive or Trash to restore it"
                 )
-        named = {self._stays_key(r["sender"]): sorting.who(r["sender"])[0] for r in rows if r["sender"]}
+        named = {self.stays_key(r["sender"]): sorting.who(r["sender"])[0] for r in rows if r["sender"]}
         fresh = {k: v for k, v in named.items() if k not in self.log.stays()}
         self.log.set_stays(fresh)
-        self.log.keep([r["id"] for r in rows])
-        request_id = None
-        if gone:
-            request_id = str(uuid.uuid4())
-            self.bench.mail_store.reserve(request_id, {"action": "restore", "ids": [r["id"] for r in gone]})
+        self.log.keep([r["id"] for r in rows if not r["moved"]])
+        self.trouble = ""
+        for start in range(0, len(gone), PER_ACTION):
+            chunk, request_id = gone[start : start + PER_ACTION], str(uuid.uuid4())
+            ids = [r["id"] for r in chunk]
+            self.bench.mail_store.reserve(request_id, {"action": "restore", "ids": ids})
+            with self.bench.lock:
+                self.returning[request_id] = ids
             self.bench._enqueue(
-                request_id, "restore", [{k: r[k] for k in ("id", "account_id", "provider_id")} for r in gone]
+                request_id, "restore", [{k: r[k] for k in ("id", "account_id", "provider_id")} for r in chunk]
             )
         self._changed()
         log.info("sorted mail kept: %d message(s), %d put back", len(rows), len(gone))
-        return {"ok": True, "job_id": request_id, "put_back": len(gone), "stays": list(fresh)}
+        return {"ok": True, "put_back": len(gone), "stays": list(fresh)}
 
     def let_go(self, keys) -> dict:
         """Claude may sort these senders again."""
@@ -306,7 +381,11 @@ class Sorter:
         inbox = {m["id"]: m for m in snap["messages"]} if snap["folder"] == "inbox" else {}
         stays, known = self.log.stays(), self.log.rows()
         needs, know, archived, to_archive, to_trash = [], [], [], [], []
+        with self.bench.lock:
+            returning = {key for keys in self.returning.values() for key in keys}
         for key, row in known.items():
+            if key in returning:
+                continue
             message = inbox.get(key)
             if message:  # still listed, so it can be named even after the kept words were cleared
                 row = row | {k: message[k] for k in ("sender", "subject", "date")}
@@ -327,6 +406,7 @@ class Sorter:
         return {
             "folder": snap["folder"],
             "status": self.brief(),
+            "trouble": self.trouble,
             "available": claude.find_claude() is not None,
             "needs": sorting.needs(needs, own),
             "drafts": drafts,

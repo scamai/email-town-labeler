@@ -1,8 +1,8 @@
 """What Claude decides about each message, and what the app lets that decision do. Pure: no mailbox, no disk.
 
 Claude's answer is a suggestion made from text other people wrote, so the rules that protect mail are here in
-code, not in the prompt (`settle`): a person's mail is never called trash and never leaves unread by Claude,
-an unsure answer leaves the message where it is, and nothing here deletes anything.
+code, not in the prompt (`settle`): mail leaves without its text being read only when it plainly came from a
+machine, mail from a personal address or your own organisation is never called trash, an unsure answer leaves the message where it is, and nothing here deletes anything.
 """
 
 from __future__ import annotations
@@ -49,6 +49,8 @@ PERSONAL = frozenset(
         "fastmail.com",
     ]
 )
+# The same services' national addresses (yahoo.co.uk), without listing every country.
+PERSONAL_AT = re.compile(r"^(yahoo|ymail|hotmail|live|outlook|gmx)\.[a-z.]{2,6}$")
 AUTOMATED = re.compile(
     r"^(no|do|not)?[-_.]?(not)?[-_.]?reply|^(notifications?|mailer|bounces?|alerts?)\b", re.IGNORECASE
 )
@@ -104,32 +106,43 @@ def parse(text: str, count: int, *, with_text: bool) -> dict[int, dict]:
 # ─── Rules in code ───
 
 
+def personal(domain: str) -> bool:
+    return domain in PERSONAL or bool(PERSONAL_AT.search(domain))
+
+
 def person(sender: str, own_domains: frozenset[str] = frozenset()) -> bool:
     """Likely one person writing: a personal mailbox, or someone at the user's own organisation."""
     address = parseaddr(sender)[1].lower()
     local, _, domain = address.rpartition("@")
-    return (domain in PERSONAL or domain in own_domains) and not AUTOMATED.search(local)
+    return (personal(domain) or domain in own_domains) and not AUTOMATED.search(local)
+
+
+def by_machine(sender: str, own_domains: frozenset[str], bulk: bool) -> bool:
+    """Plainly not written to the user by hand: a no-reply address, or `bulk`: the mail service filed it under
+    promotions, updates or social. Anyone else may be a customer or a landlord, so their mail is read first."""
+    local = parseaddr(sender)[1].rpartition("@")[0]
+    return bool(AUTOMATED.search(local)) or (bulk and not person(sender, own_domains))
 
 
 def own_domains(addresses) -> frozenset[str]:
     domains = {a.rpartition("@")[2].lower() for a in addresses if "@" in a}
-    return frozenset(domains - PERSONAL)
+    return frozenset(d for d in domains if not personal(d))
 
 
-def must_read(verdict: dict | None, sender: str, own: frozenset[str]) -> bool:
+def must_read(verdict: dict | None, sender: str, own: frozenset[str], bulk: bool = False) -> bool:
     """After the first look (sender, subject, date): does Claude have to read the text?"""
     if verdict is None or verdict["to"] in ("read", "reply") or verdict["sure"] < MIN_SURE:
         return True
-    return verdict["to"] != "do" and person(sender, own)
+    return verdict["to"] != "do" and not by_machine(sender, own, bulk)
 
 
-def settle(verdict: dict | None, sender: str, own: frozenset[str], *, read: bool) -> dict:
+def settle(verdict: dict | None, sender: str, own: frozenset[str], *, read: bool, bulk: bool = False) -> dict:
     """The final decision. `read`: Claude saw the text."""
     if verdict is None or verdict["to"] == "read":
         return {"to": "unsure", "what": (verdict or {}).get("what", ""), "sure": 1, "read": read}
     to = verdict["to"]
     if to in (*LEAVES, "trash"):
-        if verdict["sure"] < MIN_SURE or (person(sender, own) and not read):
+        if verdict["sure"] < MIN_SURE or (not read and not by_machine(sender, own, bulk)):
             to = "unsure"
         elif to == "trash" and person(sender, own):
             to = "archive"
@@ -146,7 +159,7 @@ def who(sender: str) -> tuple[str, str]:
     parts = domain.split(".")
     keep = 3 if len(parts) > 2 and len(parts[-1]) == 2 and len(parts[-2]) <= 3 else 2
     organisation = ".".join(parts[-keep:])
-    if domain in PERSONAL:
+    if personal(domain):
         organisation = address.lower()
     return name.strip().strip('"') or organisation or "Unknown sender", organisation
 

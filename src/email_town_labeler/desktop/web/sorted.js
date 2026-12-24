@@ -6,6 +6,7 @@
   if (!tidy) return;
   const { host, mail, make, button, plural, writable, move } = tidy;
   const DRAFTS_AT_ONCE = 3;
+  const MAX_DRAFTS = 20; // the replies at the top; the next ones follow as these are dealt with
   const KIND = { reply: "Reply", do: "To do", unsure: "Not sure" };
   const local = {
     view: null,
@@ -79,9 +80,10 @@
       return move([[action, ids]], word);
     });
   async function draftNext() {
-    for (const { to, items } of local.view?.needs || []) {
+    const replies = (local.view?.needs || []).filter((need) => need.to === "reply").slice(0, MAX_DRAFTS);
+    for (const { items } of replies) {
       if (local.drafting >= DRAFTS_AT_ONCE) return;
-      if (to === "reply" && !local.drafts.has(items[0].id)) draft(items[0].id);
+      if (!local.drafts.has(items[0].id)) draft(items[0].id);
     }
   }
   async function draft(id, again = false) {
@@ -394,6 +396,11 @@
     }
     const bar = make("div", "sorted-bar");
     bar.append(tabs);
+    if (view.trouble) {
+      const trouble = make("p", "form-error sorted-status", view.trouble);
+      trouble.setAttribute("role", "alert");
+      box.append(trouble);
+    }
     const status = statusLine();
     if (status) bar.append(status);
     const columns = make("div", "tidy-columns");

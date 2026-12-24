@@ -74,7 +74,7 @@ account, whose terms decide how it is kept and whose limits it uses:
 | When | What is sent |
 | --- | --- |
 | Each message in the loaded Inbox, once; then new ones as they arrive, while Email Town is open | sender, subject, date |
-| A person wrote it, the subject is not enough, or it seems to need a reply | also up to 4,000 characters of its text |
+| Unless a program plainly sent it (a no-reply address, or Gmail's Promotions, Updates or Social tab); also when the subject is not enough or it seems to need a reply | also up to 4,000 characters of its text |
 | It needs a reply and Tidy up is open (first 20) | sender, subject and up to 12,000 characters of its text, for the draft |
 
 Never attachments, your other folders, or your address book. **This computer** turns it off: nothing more is sent.
@@ -82,9 +82,10 @@ Never attachments, your other folders, or your address book. **This computer** t
 - Claude runs with every tool, MCP server, skill, hook and settings file switched off, in an empty folder, and
   saves no session. It only returns text; Email Town decides what that may do. It can archive, and only in Gmail
   accounts, where the message can be put back from the same page. Trash and Send always wait for you.
-- A hostile message could still influence how it or its neighbours are sorted, or the wording of a draft. Mail
-  from people is archived only after its text was read and is listed first under **Sorted away**. Read drafts before
-  sending.
+- Up to 50 messages are judged in one question, so a hostile one could still influence how the others are sorted, or
+  the wording of a draft. Mail that a program did not plainly send is archived only after its text was read, and
+  is listed first under **Sorted away**; mail from personal addresses and your own organisation is never offered for
+  Trash. Read drafts before sending.
 - `sorted.sqlite` (mode 0600) keeps the decision for each message id, and for 14 days the sender, subject, date and
   Claude's few words, so you can look over what left your Inbox. It
   also keeps the names of senders you asked to stay, until you let Claude sort them again. Never message text.

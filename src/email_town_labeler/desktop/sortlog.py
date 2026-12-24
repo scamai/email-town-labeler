@@ -27,7 +27,7 @@ class SortLog:
                 "CREATE TABLE IF NOT EXISTS sorted (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, provider_id TEXT "
                 'NOT NULL, sender TEXT NOT NULL, subject TEXT NOT NULL, date INTEGER NOT NULL, "to" TEXT NOT NULL, '
                 "what TEXT NOT NULL, sure INTEGER NOT NULL, read INTEGER NOT NULL, at INTEGER NOT NULL, "
-                "moved INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)"
+                "tried INTEGER NOT NULL DEFAULT 0, moved INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)"
             )
             # Senders whose mail always stays in the Inbox: a keyed hash, and the name to show and remove it by.
             db.execute(
@@ -61,6 +61,10 @@ class SortLog:
     def rows(self) -> dict[str, dict]:
         with self.lock, self._connect() as db:
             return {row["id"]: dict(row) for row in db.execute("SELECT * FROM sorted")}
+
+    def tried(self, ids) -> None:
+        """Before the write, so an archive whose result never came back can still be found (`Sorter._settle`)."""
+        self._set("tried=?", ids, int(self.clock()))
 
     def moved(self, ids) -> None:
         self._set("moved=?", ids, int(self.clock()))
